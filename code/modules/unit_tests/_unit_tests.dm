@@ -223,6 +223,7 @@
 #include "mutant_hands_consistency.dm"
 #include "mutant_organs.dm"
 #include "novaflower_burn.dm"
+#include "ntsl.dm"
 #include "nuke_cinematic.dm"
 #include "objectives.dm"
 #include "omnitools.dm"

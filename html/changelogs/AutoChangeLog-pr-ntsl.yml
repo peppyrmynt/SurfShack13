@@ -1,0 +1,8 @@
+author: "cocothegogo"
+delete-after: true
+changes:
+  - rscadd: "Restored Nanotrasen Scripting Language for telecomms, with a researchable traffic control console and syntax-highlighted Ace editor."
+  - admin: "NTSL programs have bounded execution and memory, logged uploads, sanitized output, and automatic shutdown on runtime errors."
+  - rscadd: "NTSL supports process_signal callbacks, persistent globals, closures, for loops and nested associative lists, while retaining legacy scripts."
+  - bugfix: "NTSL preserves department frequencies, validates queued output before commit, and retains output safely across script-state replacement."
+  - admin: "NTSL compilation and artificial output have shared server-wide limits; audit messages escape untrusted text and console history requires access."
