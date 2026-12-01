@@ -332,11 +332,11 @@
 	depth--
 	return left
 
-/datum/ntsl_parser/proc/call_expression(datum/ntsl_node/callee)
+/datum/ntsl_parser/proc/call_expression(datum/ntsl_node/call_target)
 	if(++depth > NTSL_MAX_DEPTH)
 		return fail("Function nesting limit exceeded.")
 	expect("(")
-	var/datum/ntsl_node/invocation = new("call", null, list(callee))
+	var/datum/ntsl_node/invocation = new("call", null, list(call_target))
 	while(!at(")") && !error)
 		if(length(invocation.children) > NTSL_MAX_VECTOR)
 			return fail("Too many arguments.")

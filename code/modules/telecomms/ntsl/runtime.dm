@@ -168,6 +168,8 @@
 			current_scope = previous_scope
 		if("def")
 			// The enclosing block already installed this declaration.
+			depth--
+			return
 		if("if")
 			if(evaluate(node.children[1]))
 				execute(node.children[2])
