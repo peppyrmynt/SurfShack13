@@ -81,7 +81,7 @@
 	return FALSE
 
 /datum/objective/monkey/spread
-	explanation_text = "Spread Jungle Fever throughout the station by biting and infecting other people!"
+	explanation_text = "Spread the Jungle Fever"
 
 /datum/objective/monkey/spread/check_completion()
 	var/datum/antagonist/monkey/infector = owner?.has_antag_datum(/datum/antagonist/monkey)
