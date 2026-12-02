@@ -3290,6 +3290,7 @@
 #include "code\modules\antagonists\malf_ai\malf_ai.dm"
 #include "code\modules\antagonists\malf_ai\malf_ai_module_picker.dm"
 #include "code\modules\antagonists\malf_ai\malf_ai_modules.dm"
+#include "code\modules\antagonists\monkey\monkey.dm"
 #include "code\modules\antagonists\morph\morph_antag.dm"
 #include "code\modules\antagonists\nightmare\nightmare.dm"
 #include "code\modules\antagonists\nightmare\nightmare_equipment.dm"

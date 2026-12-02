@@ -146,6 +146,30 @@
 			if(SPT_PROB(1.5, seconds_per_tick))
 				affected_mob.say(pick("Eeee!", "Eeek, ook ook!", "Eee-eeek!", "Ungh, ungh."), forced = "jungle fever")
 
+/// Restored from the pre-removal Jungle Fever; Jungle Flu remains non-contagious.
+/datum/disease/transformation/jungle_fever
+	parent_type = /datum/disease/transformation/jungle_flu
+	name = "Jungle Fever"
+	desc = "Infected monkeys spread this disease through bites, turning their victims into more infected monkeys."
+	spread_text = "Monkey bites"
+	spread_flags = DISEASE_SPREAD_SPECIAL
+	disease_flags = CAN_CARRY
+
+/datum/disease/transformation/jungle_fever/do_disease_transformation(mob/living/carbon/affected_mob)
+	if(!ishuman(affected_mob) || affected_mob.stat == DEAD || HAS_TRAIT(affected_mob, TRAIT_NO_TRANSFORM) || affected_mob.transformation_timer)
+		return
+	if(!ismonkey(affected_mob))
+		// Species changes preserve the existing body, mind, implants, and infection.
+		affected_mob.monkeyize(instant = TRUE)
+	if(ismonkey(affected_mob) && affected_mob.mind && !affected_mob.mind.has_antag_datum(/datum/antagonist/monkey))
+		affected_mob.mind.add_antag_datum(/datum/antagonist/monkey)
+
+/datum/disease/transformation/jungle_fever/remove_disease()
+	var/mob/living/previous_host = affected_mob
+	. = ..()
+	// Detach first so antagonist removal cannot recursively delete this disease.
+	previous_host?.mind?.remove_antag_datum(/datum/antagonist/monkey)
+
 /datum/disease/transformation/robot
 	name = "Robotic Transformation"
 	cure_text = "An injection of copper."

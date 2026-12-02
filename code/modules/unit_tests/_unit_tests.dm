@@ -214,6 +214,7 @@
 #include "mob_damage.dm"
 #include "mob_faction.dm"
 #include "mob_spawn.dm"
+#include "monkey_mode.dm"
 #include "modify_fantasy_variable.dm"
 #include "modsuit.dm"
 #include "modular_map_loader.dm"

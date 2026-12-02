@@ -192,6 +192,11 @@
 	if(..()) //successful monkey bite.
 		for(var/thing in user.diseases)
 			var/datum/disease/D = thing
+			// Jungle Fever is deliberately bite-only, like the original monkey mode.
+			if(istype(D, /datum/disease/transformation/jungle_fever))
+				if(ismonkey(user))
+					ForceContractDisease(D)
+				continue
 			if(D.spread_flags & (DISEASE_SPREAD_SPECIAL | DISEASE_SPREAD_NON_CONTAGIOUS))
 				continue
 			ForceContractDisease(D)
