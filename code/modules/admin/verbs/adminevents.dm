@@ -242,11 +242,12 @@ ADMIN_VERB(start_monkey_mode, R_FUN, "Start Monkey Mode", "Turn one random livin
 		to_chat(user, span_warning("No eligible living players were found on the station."))
 		return
 	var/mob/living/carbon/human/patient_zero = pick(candidates)
+	infection.antagonist_type = /datum/antagonist/monkey/alpha
 	if(!patient_zero.ForceContractDisease(infection, make_copy = FALSE, del_on_fail = TRUE))
 		to_chat(user, span_warning("The selected player could not be infected."))
 		return
 	infection.update_stage(infection.max_stages)
 	infection.do_disease_transformation(patient_zero)
-	message_admins("[key_name_admin(user)] started Monkey Mode, turning [key_name_admin(patient_zero)] into an infected monkey at [ADMIN_VERBOSEJMP(patient_zero)].")
+	message_admins("[key_name_admin(user)] started Monkey Mode, turning [key_name_admin(patient_zero)] into the Alpha Monkey at [ADMIN_VERBOSEJMP(patient_zero)].")
 	log_admin("[key_name(user)] started Monkey Mode with [key_name(patient_zero)] at [AREACOORD(patient_zero)].")
 	BLACKBOX_LOG_ADMIN_VERB("Start Monkey Mode")

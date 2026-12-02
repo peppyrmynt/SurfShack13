@@ -8,6 +8,8 @@
 	count_against_dynamic_roll_chance = FALSE
 	suicide_cry = "EEK OOP!!"
 	stinger_sound = 'sound/music/antag/monkey.ogg'
+	/// Only new infections count; repeatedly biting the same infected victim does not inflate this.
+	var/infections_spread = 0
 
 /datum/antagonist/monkey/can_be_owned(datum/mind/new_owner)
 	var/mob/living/carbon/human/body = new_owner.current
@@ -27,6 +29,9 @@
 	return ..()
 
 /datum/antagonist/monkey/forge_objectives()
+	var/datum/objective/monkey/spread/spread = new
+	spread.owner = owner
+	objectives += spread
 	var/datum/objective/monkey/escape = new
 	escape.owner = owner
 	objectives += escape
@@ -54,9 +59,16 @@
 	if(infection)
 		qdel(infection)
 
-/// The original mode's shared escape condition, without a round-ending ruleset.
+/datum/antagonist/monkey/alpha
+	name = "Alpha Monkey"
+	show_name_in_check_antagonists = TRUE
+
+/datum/antagonist/monkey/alpha/greet()
+	. = ..()
+	to_chat(owner, span_boldannounce("You are the Alpha Monkey, the origin of this outbreak! Lead your fellow infected monkeys and spread Jungle Fever throughout the station."))
+
 /datum/objective/monkey
-	explanation_text = "Spread Jungle Fever by biting the crew. Ensure at least one living infected monkey escapes to Central Command!"
+	explanation_text = "Ensure at least one living infected monkey escapes to Central Command!"
 	martyr_compatible = TRUE
 	reward_for_completion = FALSE
 
@@ -67,3 +79,10 @@
 		if((locate(/datum/disease/transformation/jungle_fever) in monkey.diseases) && monkey.onCentCom())
 			return TRUE
 	return FALSE
+
+/datum/objective/monkey/spread
+	explanation_text = "Spread Jungle Fever throughout the station by biting and infecting other people!"
+
+/datum/objective/monkey/spread/check_completion()
+	var/datum/antagonist/monkey/infector = owner?.has_antag_datum(/datum/antagonist/monkey)
+	return infector?.infections_spread > 0

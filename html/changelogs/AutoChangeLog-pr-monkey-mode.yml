@@ -3,3 +3,5 @@ delete-after: True
 changes:
   - admin: "Added Start Monkey Mode to the Admin.Events tab: turns one random living player on the station into an infectious monkey."
   - rscadd: "Restored Jungle Fever: infected monkeys spread the disease by biting, turning victims into more infected monkeys."
+  - tweak: "Jungle Fever transforms victims in one minute, and each additional successful bite advances the infection one stage."
+  - rscadd: "Infected monkeys gain Clever and the Infected Monkey antagonist role; patient zero is the Alpha Monkey. They must spread Jungle Fever and ensure an infected monkey escapes."

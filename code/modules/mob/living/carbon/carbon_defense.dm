@@ -195,7 +195,8 @@
 			// Jungle Fever is deliberately bite-only, like the original monkey mode.
 			if(istype(D, /datum/disease/transformation/jungle_fever))
 				if(ismonkey(user))
-					ForceContractDisease(D)
+					var/datum/disease/transformation/jungle_fever/infection = D
+					infection.infect_from_bite(src)
 				continue
 			if(D.spread_flags & (DISEASE_SPREAD_SPECIAL | DISEASE_SPREAD_NON_CONTAGIOUS))
 				continue

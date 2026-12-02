@@ -7,11 +7,22 @@
 	victim.mind_initialize()
 	var/datum/mind/original_mind = victim.mind
 	var/datum/disease/transformation/jungle_fever/infection = new
+	infection.antagonist_type = /datum/antagonist/monkey/alpha
 	TEST_ASSERT(patient_zero.ForceContractDisease(infection, make_copy = FALSE, del_on_fail = TRUE), "Patient zero could not contract Jungle Fever.")
 	infection.update_stage(infection.max_stages)
 	infection.do_disease_transformation(patient_zero)
 	TEST_ASSERT(ismonkey(patient_zero), "Patient zero was not turned into a monkey.")
 	TEST_ASSERT(patient_zero.mind.has_antag_datum(/datum/antagonist/monkey), "Patient zero did not gain monkey antagonist status.")
+	var/datum/antagonist/monkey/alpha/alpha = patient_zero.mind.has_antag_datum(/datum/antagonist/monkey/alpha)
+	TEST_ASSERT_NOTNULL(alpha, "Patient zero did not become the Alpha Monkey.")
+	TEST_ASSERT(patient_zero.dna.get_mutation(/datum/mutation/human/clever), "The Alpha Monkey did not receive Clever.")
+	TEST_ASSERT_EQUAL(length(alpha.objectives), 2, "The Alpha Monkey must have both escape and spread objectives.")
+	var/datum/objective/monkey/spread/spread = locate() in alpha.objectives
+	TEST_ASSERT_NOTNULL(spread, "The spread objective was not assigned.")
+	TEST_ASSERT_EQUAL(alpha.objectives[1], spread, "Spreading Jungle Fever must be the first objective.")
+	var/datum/objective/monkey/escape = alpha.objectives[2]
+	TEST_ASSERT_EQUAL(escape.type, /datum/objective/monkey, "Escape must be the second objective.")
+	TEST_ASSERT(!spread.check_completion(), "The spread objective completed before infecting anyone.")
 	TEST_ASSERT(HAS_TRAIT(patient_zero, TRAIT_ADVANCEDTOOLUSER), "The infected monkey lost tool use.")
 	TEST_ASSERT(HAS_TRAIT(patient_zero, TRAIT_VENTCRAWLER_ALWAYS), "The infected monkey cannot ventcrawl with equipment.")
 	ADD_TRAIT(patient_zero, TRAIT_PERFECT_ATTACKER, TRAIT_SOURCE_UNIT_TESTS)
@@ -19,6 +30,7 @@
 	patient_zero.UnarmedAttack(victim, TRUE, list())
 	var/datum/disease/transformation/jungle_fever/victim_infection = locate() in victim.diseases
 	TEST_ASSERT_NOTNULL(victim_infection, "An uncuffed infected monkey's successful bite did not spread Jungle Fever.")
+	TEST_ASSERT(spread.check_completion(), "Spreading Jungle Fever did not complete the spread objective.")
 	TEST_ASSERT_NOTEQUAL(infection, victim_infection, "Bites must give victims their own infection datum.")
 	TEST_ASSERT_EQUAL(victim_infection.stage, 1, "A bite should start a fresh infection, not instantly convert the victim.")
 	TEST_ASSERT(!ismonkey(victim), "The bitten human converted before their disease progressed.")
@@ -28,12 +40,61 @@
 	TEST_ASSERT(ismonkey(victim), "The infection did not turn its victim into a monkey.")
 	TEST_ASSERT_EQUAL(victim.mind, original_mind, "Conversion replaced the player's mind.")
 	TEST_ASSERT(victim.mind.has_antag_datum(/datum/antagonist/monkey), "The converted victim did not gain monkey antagonist status.")
+	TEST_ASSERT(!victim.mind.has_antag_datum(/datum/antagonist/monkey/alpha), "Biting copied the Alpha Monkey role to a victim.")
+	TEST_ASSERT(victim.dna.get_mutation(/datum/mutation/human/clever), "The converted victim did not receive Clever.")
 	victim_infection.do_disease_transformation(victim)
 	TEST_ASSERT_EQUAL(length(victim.mind.antag_datums), 1, "Repeated disease processing duplicated monkey antagonist status.")
 	ADD_TRAIT(victim, TRAIT_PERFECT_ATTACKER, TRAIT_SOURCE_UNIT_TESTS)
 	victim.set_combat_mode(TRUE)
 	victim.UnarmedAttack(next_victim, TRUE, list())
 	TEST_ASSERT((locate(/datum/disease/transformation/jungle_fever) in next_victim.diseases), "A converted monkey could not spread the disease onward.")
+
+/// Conversion takes exactly sixty seconds without additional bites.
+/datum/unit_test/monkey_mode_timing/Run()
+	var/mob/living/carbon/human/consistent/victim = allocate(/mob/living/carbon/human/consistent)
+	var/datum/disease/transformation/jungle_fever/infection = new
+	TEST_ASSERT(victim.ForceContractDisease(infection, make_copy = FALSE, del_on_fail = TRUE), "The timing test could not infect its victim.")
+	infection.stage_act(14, 1)
+	TEST_ASSERT_EQUAL(infection.stage, 1, "The infection advanced before fifteen seconds.")
+	infection.stage_act(1, 2)
+	TEST_ASSERT_EQUAL(infection.stage, 2, "The infection did not advance at fifteen seconds.")
+	infection.stage_act(44, 3)
+	TEST_ASSERT_EQUAL(infection.stage, 4, "The infection should still be at stage four after fifty-nine seconds.")
+	TEST_ASSERT(!ismonkey(victim), "The infection transformed its victim before one minute.")
+	infection.stage_act(1, 4)
+	TEST_ASSERT(ismonkey(victim), "The infection did not transform its victim at one minute.")
+	TEST_ASSERT(victim.dna.get_mutation(/datum/mutation/human/clever), "Timed conversion did not grant Clever.")
+
+/// Each additional successful bite advances one stage, without creating duplicate infections.
+/datum/unit_test/monkey_mode_repeat_bites/Run()
+	var/mob/living/carbon/human/consistent/monkey = allocate(/mob/living/carbon/human/consistent)
+	var/mob/living/carbon/human/consistent/victim = allocate(/mob/living/carbon/human/consistent)
+	monkey.mind_initialize()
+	var/datum/antagonist/monkey/infector = monkey.mind.add_antag_datum(/datum/antagonist/monkey)
+	ADD_TRAIT(monkey, TRAIT_PERFECT_ATTACKER, TRAIT_SOURCE_UNIT_TESTS)
+	monkey.set_combat_mode(TRUE)
+	monkey.UnarmedAttack(victim, TRUE, list())
+	var/datum/disease/transformation/jungle_fever/infection = locate() in victim.diseases
+	TEST_ASSERT_NOTNULL(infection, "The initial bite did not infect its victim.")
+	TEST_ASSERT_EQUAL(infection.stage, 1, "The initial bite skipped the first stage.")
+	infection.stage_act(7, 1)
+	for(var/expected_stage in 2 to 5)
+		monkey.UnarmedAttack(victim, TRUE, list())
+		TEST_ASSERT_EQUAL(infection.stage, expected_stage, "An additional bite did not advance exactly one stage.")
+	TEST_ASSERT_EQUAL(infection.seconds_in_stage, 7, "Additional bites reset the natural progression clock.")
+	TEST_ASSERT_EQUAL(length(victim.diseases), 1, "Repeated bites duplicated the infection.")
+	TEST_ASSERT_EQUAL(infector.infections_spread, 1, "Repeated bites counted the same victim more than once.")
+	TEST_ASSERT(ismonkey(victim), "The final additional bite did not trigger conversion immediately.")
+
+/// Existing monkeys become Clever antagonists as soon as they are infected, even without a prior mind.
+/datum/unit_test/monkey_mode_existing_monkey/Run()
+	var/mob/living/carbon/human/consistent/monkey = allocate(/mob/living/carbon/human/consistent)
+	monkey.monkeyize(instant = TRUE)
+	TEST_ASSERT(monkey.ForceContractDisease(new /datum/disease/transformation/jungle_fever, make_copy = FALSE, del_on_fail = TRUE), "The existing monkey could not be infected.")
+	TEST_ASSERT_NOTNULL(monkey.mind, "An infected existing monkey was not given a mind for its antagonist role.")
+	TEST_ASSERT(monkey.mind.has_antag_datum(/datum/antagonist/monkey), "An existing monkey did not immediately gain the Infected Monkey role.")
+	TEST_ASSERT(!monkey.mind.has_antag_datum(/datum/antagonist/monkey/alpha), "An existing monkey incorrectly gained the Alpha Monkey role.")
+	TEST_ASSERT(monkey.dna.get_mutation(/datum/mutation/human/clever), "An infected existing monkey did not gain Clever.")
 
 /// Failed bites, helping, and disarms must not transmit the bite-only strain.
 /datum/unit_test/monkey_mode_blocked_bites/Run()
