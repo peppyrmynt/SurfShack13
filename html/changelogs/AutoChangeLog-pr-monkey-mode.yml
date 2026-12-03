@@ -3,7 +3,7 @@ delete-after: True
 changes:
   - admin: "Added Start Monkey Mode to Admin.Events. After confirmation, one random living, connected player on the station immediately becomes the Alpha Monkey."
   - rscadd: "Restored Jungle Fever. Infected monkeys can spread it with empty-hand bites in combat mode; ordinary Jungle Flu remains non-contagious."
-  - tweak: "Jungle Fever converts bitten victims in one minute, advancing a stage every 15 seconds. Each additional successful bite advances the infection one stage and can trigger conversion sooner."
+  - balance: "Jungle Fever converts bitten victims in one minute, advancing a stage every 15 seconds. Each additional successful bite advances the infection one stage and can trigger conversion sooner."
   - rscadd: "All monkeys converted by Jungle Fever gain the Clever mutation and the Infected Monkey antagonist role. Existing monkeys receive both immediately when infected; only patient zero is the Alpha Monkey."
   - rscadd: "Infected and Alpha Monkeys have two objectives: first, spread Jungle Fever; second, ensure at least one living infected monkey escapes to Central Command."
   - rscadd: "Infected monkeys can use tools and ventcrawl while wearing equipment. Masks, shields, and thick suits retain their existing bite protection."
