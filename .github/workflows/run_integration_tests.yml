@@ -56,10 +56,11 @@ jobs:
         run: |
           bash tools/ci/install_dreamluau.sh
       - name: Install curl
+        timeout-minutes: 5
         run: |
           sudo dpkg --add-architecture i386
-          sudo apt update || true
-          sudo apt install -o APT::Immediate-Configure=false curl:i386
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Immediate-Configure=false install -y curl:i386
       - name: Run Tests
         run: |
           source $HOME/BYOND/byond/bin/byondsetup
