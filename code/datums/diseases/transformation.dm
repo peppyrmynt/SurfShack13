@@ -146,6 +146,73 @@
 			if(SPT_PROB(1.5, seconds_per_tick))
 				affected_mob.say(pick("Eeee!", "Eeek, ook ook!", "Eee-eeek!", "Ungh, ungh."), forced = "jungle fever")
 
+/// Restored from the pre-removal Jungle Fever; Jungle Flu remains non-contagious.
+/datum/disease/transformation/jungle_fever
+	parent_type = /datum/disease/transformation/jungle_flu
+	name = "Jungle Fever"
+	desc = "Infected monkeys spread this disease through bites, turning their victims into more infected monkeys."
+	spread_text = "Monkey bites"
+	spread_flags = DISEASE_SPREAD_SPECIAL
+	disease_flags = CAN_CARRY
+	stage_prob = 0
+	/// Four fifteen-second advances take an untreated infection from stage one to five.
+	var/seconds_in_stage = 0
+	/// Copies deliberately use the default role: biting never creates another alpha.
+	var/antagonist_type = /datum/antagonist/monkey
+
+/datum/disease/transformation/jungle_fever/after_add()
+	. = ..()
+	if(ismonkey(affected_mob))
+		do_disease_transformation(affected_mob)
+
+/datum/disease/transformation/jungle_fever/stage_act(seconds_per_tick, times_fired)
+	if(affected_mob.stat == DEAD)
+		return FALSE
+	if(stage < max_stages)
+		seconds_in_stage += seconds_per_tick
+	while(seconds_in_stage >= 15 && stage < max_stages)
+		seconds_in_stage -= 15
+		update_stage(stage + 1)
+	return ..()
+
+/// Called only after the normal bite checks succeed. Repeat bites advance instead of reinfecting.
+/datum/disease/transformation/jungle_fever/proc/infect_from_bite(mob/living/carbon/target)
+	if(!ismonkey(affected_mob) || QDELETED(target) || target.stat == DEAD)
+		return FALSE
+	var/datum/disease/transformation/jungle_fever/existing_infection = locate() in target.diseases
+	if(existing_infection)
+		existing_infection.update_stage(min(existing_infection.stage + 1, existing_infection.max_stages))
+		if(existing_infection.stage == existing_infection.max_stages)
+			existing_infection.do_disease_transformation(target)
+		return TRUE
+	if(!target.ForceContractDisease(src))
+		return FALSE
+	var/datum/antagonist/monkey/infector = affected_mob.mind?.has_antag_datum(/datum/antagonist/monkey)
+	if(infector)
+		infector.infections_spread++
+	return TRUE
+
+/datum/disease/transformation/jungle_fever/do_disease_transformation(mob/living/carbon/affected_mob)
+	if(!ishuman(affected_mob) || affected_mob.stat == DEAD || HAS_TRAIT(affected_mob, TRAIT_NO_TRANSFORM) || affected_mob.transformation_timer)
+		return
+	if(!ismonkey(affected_mob))
+		// Species changes preserve the existing body, mind, implants, and infection.
+		affected_mob.monkeyize(instant = TRUE)
+	if(!ismonkey(affected_mob))
+		return
+	var/mob/living/carbon/human/monkey = affected_mob
+	monkey.dna.add_mutation(/datum/mutation/human/clever)
+	if(!monkey.mind)
+		monkey.mind_initialize()
+	if(!monkey.mind.has_antag_datum(/datum/antagonist/monkey))
+		monkey.mind.add_antag_datum(antagonist_type)
+
+/datum/disease/transformation/jungle_fever/remove_disease()
+	var/mob/living/previous_host = affected_mob
+	. = ..()
+	// Detach first so antagonist removal cannot recursively delete this disease.
+	previous_host?.mind?.remove_antag_datum(/datum/antagonist/monkey)
+
 /datum/disease/transformation/robot
 	name = "Robotic Transformation"
 	cure_text = "An injection of copper."

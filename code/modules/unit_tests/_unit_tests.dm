@@ -218,6 +218,7 @@
 #include "modsuit.dm"
 #include "modular_map_loader.dm"
 #include "monkey_business.dm"
+#include "monkey_mode.dm"
 #include "mouse_bite_cable.dm"
 #include "movement_order_sanity.dm"
 #include "mutant_hands_consistency.dm"
