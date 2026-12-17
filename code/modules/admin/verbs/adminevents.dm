@@ -214,3 +214,40 @@ ADMIN_VERB(delay_command_report, R_FUN, "Delay Command Report", "Prevents the ro
 		input = "<span class='[text_span]'>" + input + "</span>"
 
 	return input
+
+ADMIN_VERB(start_monkey_mode, R_FUN, "Start Monkey Mode", "Turn one random living player on the station into a monkey that spreads Jungle Fever by biting.", ADMIN_CATEGORY_EVENTS)
+	if(!SSticker.IsRoundInProgress())
+		to_chat(user, span_warning("Monkey mode can only be started during a round."))
+		return
+	if(tgui_alert(user, "Turn one random living player on the station into an infectious monkey?", "Start Monkey Mode", list("Yes", "No")) != "Yes")
+		return
+	// The confirmation yields; permissions and candidates may have changed meanwhile.
+	if(!user?.holder?.check_for_rights(R_FUN) || !SSticker.IsRoundInProgress())
+		return
+	var/list/candidates = list()
+	var/datum/disease/transformation/jungle_fever/infection = new
+	for(var/mob/living/carbon/human/player in GLOB.player_list)
+		if(QDELETED(player) || !player.client || !player.mind || player.stat == DEAD || ismonkey(player))
+			continue
+		var/turf/location = get_turf(player)
+		if(!location || !is_station_level(location.z) || !istype(get_area(player), /area/station))
+			continue
+		if(HAS_TRAIT(player, TRAIT_NO_TRANSFORM) || player.transformation_timer || !player.CanContractDisease(infection))
+			continue
+		if(is_banned_from(player.ckey, list(ROLE_SYNDICATE, "Monkey")))
+			continue
+		candidates += player
+	if(!length(candidates))
+		qdel(infection)
+		to_chat(user, span_warning("No eligible living players were found on the station."))
+		return
+	var/mob/living/carbon/human/patient_zero = pick(candidates)
+	infection.antagonist_type = /datum/antagonist/monkey/alpha
+	if(!patient_zero.ForceContractDisease(infection, make_copy = FALSE, del_on_fail = TRUE))
+		to_chat(user, span_warning("The selected player could not be infected."))
+		return
+	infection.update_stage(infection.max_stages)
+	infection.do_disease_transformation(patient_zero)
+	message_admins("[key_name_admin(user)] started Monkey Mode, turning [key_name_admin(patient_zero)] into the Alpha Monkey at [ADMIN_VERBOSEJMP(patient_zero)].")
+	log_admin("[key_name(user)] started Monkey Mode with [key_name(patient_zero)] at [AREACOORD(patient_zero)].")
+	BLACKBOX_LOG_ADMIN_VERB("Start Monkey Mode")

@@ -19,7 +19,11 @@
 		return NONE
 
 	// If we can attack like normal, just go ahead and do that
-	if(source.can_unarmed_attack())
+	// Infected monkeys keep their tool use, but use their teeth in combat.
+	var/infectious_monkey = ismonkey(source) && (locate(/datum/disease/transformation/jungle_fever) in source.diseases)
+	if(infectious_monkey && !source.get_bodypart(BODY_ZONE_HEAD))
+		return COMPONENT_SKIP_ATTACK
+	if(source.can_unarmed_attack() && !infectious_monkey)
 		return NONE
 
 	if(target.attack_paw(source, modifiers))
