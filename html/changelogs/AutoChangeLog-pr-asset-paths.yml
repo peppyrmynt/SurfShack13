@@ -1,0 +1,4 @@
+author: "cocothegogo"
+delete-after: true
+changes:
+  - bugfix: "Corrected sound and firedoor icon filename capitalization so their asset references resolve on Linux."

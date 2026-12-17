@@ -57,6 +57,8 @@
 		log.name = "data packet ([md5(identifier)])"
 		log_entries.Add(log)
 
+	ntsl_process(signal)
+
 	var/can_send = relay_information(signal, /obj/machinery/telecomms/hub)
 	if(!can_send)
 		relay_information(signal, /obj/machinery/telecomms/broadcaster)

@@ -89,6 +89,7 @@
 	design_ids = list(
 		"comm_monitor",
 		"comm_server",
+		"comm_traffic",
 		"message_monitor",
 		"ntnet_relay",
 		"s_hub",
