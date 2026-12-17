@@ -166,11 +166,12 @@
 		/obj/effect/spawner/random/trash/cigbutt = 2,
 	)
 
-/obj/effect/spawner/random/trash/grime/Initialize(mapload)
-	if(mapload)
-		var/turf/location = get_turf(loc)
+/obj/effect/spawner/random/trash/grime/make_item(spawn_loc, type_path_to_make)
+	// Grime scatters two tiles: the destination can be cold even if the spawner isn't.
+	if(type_path_to_make == /mob/living/basic/cockroach)
+		var/turf/location = get_turf(spawn_loc)
 		if(location.initial_gas_mix != OPENTURF_DEFAULT_ATMOS && location.initial_gas_mix != OPENTURF_DIRTY_ATMOS)
-			loot -= /mob/living/basic/cockroach
+			return ..(spawn_loc, /obj/effect/decal/cleanable/insectguts)
 	return ..()
 
 /obj/effect/spawner/random/trash/moisture

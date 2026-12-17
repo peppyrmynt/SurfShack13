@@ -35,6 +35,7 @@ SUBSYSTEM_DEF(polling)
  * * amount_to_pick: Lets you pick candidates and return a single mob or list of mobs that were chosen.
  * * chat_text_border_icon: Object or path to make an icon of to decorate the chat announcement.
  * * announce_chosen: Whether we should announce the chosen candidates in chat. This is ignored unless amount_to_pick is greater than 0.
+ * * allow_antag_opt_in: Allow an explicitly selected role to override the general and admin ghost poll toggles.
  *
  * Returns a list of all mobs who signed up for the poll, OR, in the case that amount_to_pick is equal to 1 the singular mob/null if no available candidates.
  */
@@ -54,6 +55,7 @@ SUBSYSTEM_DEF(polling)
 	amount_to_pick = 0,
 	chat_text_border_icon,
 	announce_chosen = TRUE,
+	allow_antag_opt_in = FALSE,
 )
 	if(group.len == 0)
 		return
@@ -79,12 +81,12 @@ SUBSYSTEM_DEF(polling)
 	for(var/mob/candidate_mob as anything in group)
 		if(!candidate_mob.client)
 			continue
-		// Universal opt-out for all players.
-		if(!candidate_mob.client.prefs.read_preference(/datum/preference/toggle/ghost_roles))
-			continue
-		// Opt-out for admins whom are currently adminned.
-		if((!candidate_mob.client.prefs.read_preference(/datum/preference/toggle/ghost_roles_as_admin)) && candidate_mob.client.holder)
-			continue
+		var/explicit_opt_in = allow_antag_opt_in && (role in candidate_mob.client.prefs.be_special)
+		if(!explicit_opt_in)
+			if(!candidate_mob.client.prefs.read_preference(/datum/preference/toggle/ghost_roles))
+				continue
+			if(candidate_mob.client.holder && !candidate_mob.client.prefs.read_preference(/datum/preference/toggle/ghost_roles_as_admin))
+				continue
 		if(!is_eligible(candidate_mob, role, check_jobban, ignore_category))
 			continue
 

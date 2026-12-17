@@ -281,6 +281,7 @@
 		generate_hitscan_tracers()
 	STOP_PROCESSING(SSprojectiles, src)
 	firer = null
+	fired_from = null
 	original = null
 	QDEL_NULL(embed_data)
 	if (movement_vector)
@@ -419,6 +420,9 @@
 
 /obj/projectile/proc/firer_deleted(datum/source)
 	SIGNAL_HANDLER
+	// Mobs with innate ranged attacks are both the shooter and the launch source.
+	if(fired_from == source)
+		fired_from = null
 	// Shooting yourself point-blank
 	if (firer == original)
 		original = null
