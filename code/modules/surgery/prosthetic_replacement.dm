@@ -36,6 +36,7 @@
 		/obj/item/chainsaw = 100,
 		/obj/item/melee/synthetic_arm_blade = 100,
 		/obj/item/food/pizzaslice = 100, // /tg/station allows pizza slices as arbitrary arm prosthetics.
+	)
 	time = 32
 	var/organ_rejection_dam = 0
 
