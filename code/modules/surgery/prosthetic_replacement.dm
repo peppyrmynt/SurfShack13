@@ -149,6 +149,8 @@
 /datum/component/pizza_prosthetic_limb
 	dupe_mode = COMPONENT_DUPE_UNIQUE
 	var/obj/item/pizza_limb
+	var/initial_item_flags
+	var/initial_interaction_flags
 
 /datum/component/pizza_prosthetic_limb/Initialize(obj/item/pizza)
 	if(!isbodypart(parent) || !istype(pizza, /obj/item/food/pizzaslice))
@@ -157,30 +159,40 @@
 	if(!(limb.body_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM)) || !limb.owner)
 		return COMPONENT_INCOMPATIBLE
 	pizza_limb = pizza
+	initial_item_flags = pizza.item_flags
+	initial_interaction_flags = pizza.interaction_flags_item
 	pizza_limb.item_flags |= HAND_ITEM | ABSTRACT
 	pizza_limb.interaction_flags_item &= ~INTERACT_ITEM_ATTACK_HAND_PICKUP
 	ADD_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
 	RegisterSignal(limb, COMSIG_BODYPART_REMOVED, PROC_REF(on_limb_removed))
 	RegisterSignal(pizza_limb, COMSIG_QDELETING, PROC_REF(on_pizza_deleted))
+	RegisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED, PROC_REF(on_pizza_moved))
 
 /datum/component/pizza_prosthetic_limb/UnregisterFromParent()
 	UnregisterSignal(parent, COMSIG_BODYPART_REMOVED)
 	if(pizza_limb)
-		UnregisterSignal(pizza_limb, COMSIG_QDELETING)
+		UnregisterSignal(pizza_limb, list(COMSIG_QDELETING, COMSIG_MOVABLE_MOVED))
 		REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
-		pizza_limb.item_flags &= ~(HAND_ITEM | ABSTRACT)
-		pizza_limb.interaction_flags_item |= INTERACT_ITEM_ATTACK_HAND_PICKUP
+		pizza_limb.item_flags = initial_item_flags
+		pizza_limb.interaction_flags_item = initial_interaction_flags
 
 /datum/component/pizza_prosthetic_limb/proc/on_limb_removed(obj/item/bodypart/source, mob/living/carbon/old_owner)
 	SIGNAL_HANDLER
 	if(!pizza_limb || QDELETING(pizza_limb))
 		return
 	REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
-	pizza_limb.item_flags &= ~(HAND_ITEM | ABSTRACT)
-	pizza_limb.interaction_flags_item |= INTERACT_ITEM_ATTACK_HAND_PICKUP
+	pizza_limb.item_flags = initial_item_flags
+	pizza_limb.interaction_flags_item = initial_interaction_flags
 	pizza_limb.forceMove(old_owner.drop_location())
 
 /datum/component/pizza_prosthetic_limb/proc/on_pizza_deleted(obj/item/source)
 	SIGNAL_HANDLER
 	if(!QDELETING(parent))
 		qdel(parent)
+
+/datum/component/pizza_prosthetic_limb/proc/on_pizza_moved(obj/item/source, atom/old_loc, atom/new_loc)
+	SIGNAL_HANDLER
+	var/obj/item/bodypart/limb = parent
+	if(limb.owner == new_loc)
+		return
+	qdel(limb)
