@@ -34,7 +34,8 @@
 		/obj/item/bodypart = 100,
 		/obj/item/borg/apparatus/organ_storage = 100,
 		/obj/item/chainsaw = 100,
-		/obj/item/melee/synthetic_arm_blade = 100)
+		/obj/item/melee/synthetic_arm_blade = 100,
+		/obj/item/food/pizzaslice = 100, // /tg/station allows pizza slices as arbitrary arm prosthetics.
 	time = 32
 	var/organ_rejection_dam = 0
 
@@ -124,6 +125,13 @@
 			span_notice("[user] finishes the attachment procedure!"),
 		)
 		display_pain(target, "You feel a strange sensation from your new [target.parse_zone_with_bodypart(target_zone)].", TRUE)
+		if(istype(tool, /obj/item/food/pizzaslice))
+			if(!user.temporarilyRemoveItemFromInventory(tool))
+				qdel(bodypart_to_attach)
+				return
+			bodypart_to_attach.AddComponent(/datum/component/pizza_prosthetic_limb, tool)
+			target_zone == BODY_ZONE_R_ARM ? target.put_in_r_hand(tool) : target.put_in_l_hand(tool)
+			return
 		if(istype(tool, /obj/item/chainsaw))
 			qdel(tool)
 			var/obj/item/chainsaw/mounted_chainsaw/new_arm = new(target)
@@ -135,3 +143,44 @@
 			target_zone == BODY_ZONE_R_ARM ? target.put_in_r_hand(new_arm) : target.put_in_l_hand(new_arm)
 			return
 	return ..() //if for some reason we fail everything we'll print out some text okay?
+
+
+/// Keeps a pizza slice in the corresponding hand as an attached, removable prosthetic.
+/datum/component/pizza_prosthetic_limb
+	dupe_mode = COMPONENT_DUPE_UNIQUE
+	var/obj/item/pizza_limb
+
+/datum/component/pizza_prosthetic_limb/Initialize(obj/item/pizza)
+	if(!isbodypart(parent) || !istype(pizza, /obj/item/food/pizzaslice))
+		return COMPONENT_INCOMPATIBLE
+	var/obj/item/bodypart/limb = parent
+	if(!(limb.body_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM)) || !limb.owner)
+		return COMPONENT_INCOMPATIBLE
+	pizza_limb = pizza
+	pizza_limb.item_flags |= HAND_ITEM | ABSTRACT
+	pizza_limb.interaction_flags_item &= ~INTERACT_ITEM_ATTACK_HAND_PICKUP
+	ADD_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
+	RegisterSignal(limb, COMSIG_BODYPART_REMOVED, PROC_REF(on_limb_removed))
+	RegisterSignal(pizza_limb, COMSIG_QDELETING, PROC_REF(on_pizza_deleted))
+
+/datum/component/pizza_prosthetic_limb/UnregisterFromParent()
+	UnregisterSignal(parent, COMSIG_BODYPART_REMOVED)
+	if(pizza_limb)
+		UnregisterSignal(pizza_limb, COMSIG_QDELETING)
+		REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
+		pizza_limb.item_flags &= ~(HAND_ITEM | ABSTRACT)
+		pizza_limb.interaction_flags_item |= INTERACT_ITEM_ATTACK_HAND_PICKUP
+
+/datum/component/pizza_prosthetic_limb/proc/on_limb_removed(obj/item/bodypart/source, mob/living/carbon/old_owner)
+	SIGNAL_HANDLER
+	if(!pizza_limb || QDELETING(pizza_limb))
+		return
+	REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
+	pizza_limb.item_flags &= ~(HAND_ITEM | ABSTRACT)
+	pizza_limb.interaction_flags_item |= INTERACT_ITEM_ATTACK_HAND_PICKUP
+	pizza_limb.forceMove(old_owner.drop_location())
+
+/datum/component/pizza_prosthetic_limb/proc/on_pizza_deleted(obj/item/source)
+	SIGNAL_HANDLER
+	if(!QDELETING(parent))
+		qdel(parent)
