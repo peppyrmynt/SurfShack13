@@ -78,7 +78,7 @@
 		else
 			to_chat(user, span_warning("[tool] isn't the right type for [target.parse_zone_with_bodypart(target_zone)]."))
 			return SURGERY_STEP_FAIL
-	else if(target_zone == BODY_ZONE_L_ARM || target_zone == BODY_ZONE_R_ARM || (istype(tool, /obj/item/food/pizzaslice) && target_zone in list(BODY_ZONE_L_LEG, BODY_ZONE_R_LEG)))
+	else if(target_zone == BODY_ZONE_L_ARM || target_zone == BODY_ZONE_R_ARM || (istype(tool, /obj/item/food/pizzaslice) && (target_zone in list(BODY_ZONE_L_LEG, BODY_ZONE_R_LEG))))
 		display_results(
 			user,
 			target,
@@ -184,7 +184,7 @@
 	if(limb.owner)
 		UnregisterSignal(limb.owner, COMSIG_CARBON_LIMB_DAMAGED)
 	UnregisterSignal(limb, COMSIG_BODYPART_REMOVED)
-	if(pizza_limb && !QDELETING(pizza_limb))
+	if(pizza_limb && !QDELING(pizza_limb))
 		UnregisterSignal(pizza_limb, list(COMSIG_QDELETING, COMSIG_MOVABLE_MOVED))
 		REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
 		pizza_limb.item_flags = initial_item_flags
@@ -203,7 +203,7 @@
 /datum/component/pizza_prosthetic_limb/proc/on_limb_removed(obj/item/bodypart/source, mob/living/carbon/old_owner)
 	SIGNAL_HANDLER
 	UnregisterSignal(old_owner, COMSIG_CARBON_LIMB_DAMAGED)
-	if(!pizza_limb || QDELETING(pizza_limb))
+	if(!pizza_limb || QDELING(pizza_limb))
 		return
 	UnregisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED)
 	REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
@@ -213,7 +213,7 @@
 
 /datum/component/pizza_prosthetic_limb/proc/on_pizza_deleted(obj/item/source)
 	SIGNAL_HANDLER
-	if(!QDELETING(parent))
+	if(!QDELING(parent))
 		qdel(parent)
 
 /datum/component/pizza_prosthetic_limb/proc/on_pizza_moved(obj/item/source, atom/old_loc, atom/new_loc)
