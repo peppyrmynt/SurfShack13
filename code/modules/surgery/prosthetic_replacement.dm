@@ -183,6 +183,7 @@
 	REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
 	pizza_limb.item_flags = initial_item_flags
 	pizza_limb.interaction_flags_item = initial_interaction_flags
+	UnregisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED)
 	pizza_limb.forceMove(old_owner.drop_location())
 
 /datum/component/pizza_prosthetic_limb/proc/on_pizza_deleted(obj/item/source)
