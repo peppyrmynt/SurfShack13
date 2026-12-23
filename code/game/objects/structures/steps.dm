@@ -45,13 +45,17 @@
 	new /obj/item/stack/sheet/iron(drop_location(), 2)
 
 /// Watch your ankles
-/obj/structure/steps/proc/on_enter(turf/our_turf, mob/living/arrived, turf/old_loc, list/atom/old_locs)
+/obj/structure/steps/proc/on_enter(turf/our_turf, atom/movable/arrived, atom/old_loc, list/atom/old_locs)
 	SIGNAL_HANDLER
-	if (!isliving(arrived) || !isturf(old_loc) || !our_turf.Adjacent(old_loc) || !has_gravity(src) || HAS_TRAIT(arrived, TRAIT_MOB_ELEVATED) || (arrived.movement_type & MOVETYPES_NOT_TOUCHING_GROUND) || arrived.move_intent != MOVE_INTENT_RUN)
+	if(!isliving(arrived) || !isturf(old_loc) || !our_turf.Adjacent(old_loc) || !has_gravity(src))
+		return
+	var/mob/living/runner = arrived
+	// Surf Shack tracks the elevation of a turf, rather than a trait on each elevated mob.
+	if(HAS_TRAIT(old_loc, TRAIT_ELEVATED_TURF) || (runner.movement_type & MOVETYPES_NOT_TOUCHING_GROUND) || runner.move_intent != MOVE_INTENT_RUN)
 		return
 	var/entered_dir = get_dir(our_turf, old_loc)
-	if (entered_dir == dir)
-		arrived.Knockdown(1 SECONDS)
-		to_chat(arrived, span_warning("You tripped over \the [src]!"))
+	if(entered_dir == dir)
+		runner.Knockdown(1 SECONDS)
+		to_chat(runner, span_warning("You tripped over \the [src]!"))
 
 MAPPING_DIRECTIONAL_HELPERS(/obj/structure/steps, 0)
