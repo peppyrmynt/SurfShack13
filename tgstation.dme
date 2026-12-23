@@ -2781,6 +2781,8 @@
 #include "code\game\objects\structures\stairs.dm"
 #include "code\game\objects\structures\syndicate_uplink_beacon.dm"
 #include "code\game\objects\structures\table_frames.dm"
+#include "code\game\objects\structures\platform.dm"
+#include "code\game\objects\structures\steps.dm"
 #include "code\game\objects\structures\tables_racks.dm"
 #include "code\game\objects\structures\tank_dispenser.dm"
 #include "code\game\objects\structures\tank_holder.dm"

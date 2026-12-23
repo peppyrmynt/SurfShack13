@@ -41,6 +41,7 @@
 		SMALL_VENT_TYPE = 7,
 	)
 	var/wave_timer = WAVE_DURATION_SMALL
+	var/list/active_boulder_platforms = list()
 
 	/// What string do we use to warn the player about the excavation event?
 	var/excavation_warning = "Are you ready to excavate this ore vent?"
@@ -91,6 +92,7 @@
 	return ..()
 
 /obj/structure/ore_vent/Destroy()
+	collapse_wave_platforms()
 	SSore_generation.possible_vents -= src
 	reset_drone(success = FALSE)
 	if(tapped)
@@ -242,6 +244,11 @@
  * Will summon a number of waves of mobs, ending in the vent being tapped after the final wave.
  */
 /obj/structure/ore_vent/proc/start_wave_defense()
+	for(var/turf/open/lava/lava_tile in range(5, src))
+		if((locate(/obj/structure/lattice) in lava_tile) || prob(30 + get_dist(src, lava_tile) * 8))
+			continue
+		var/obj/structure/lattice/catwalk/boulder/platform = new(lava_tile)
+		active_boulder_platforms += platform
 	AddComponent(\
 		/datum/component/spawner, \
 		spawn_types = defending_mobs, \
@@ -270,6 +277,7 @@
 /obj/structure/ore_vent/proc/handle_wave_conclusion(datum/source, force = FALSE)
 	SIGNAL_HANDLER
 
+	collapse_wave_platforms()
 	SEND_SIGNAL(src, COMSIG_VENT_WAVE_CONCLUDED)
 	COOLDOWN_RESET(src, wave_cooldown)
 	remove_shared_particles(/particles/smoke/ash)
@@ -428,6 +436,13 @@
 	new_rock.boulder_size = boulder_size
 	new_rock.durability = rand(2, boulder_size) //randomize durability a bit for some flavor.
 	new_rock.boulder_string = boulder_icon_state
+	switch(boulder_size)
+		if(BOULDER_SIZE_SMALL)
+			new_rock.platform_lifespan = PLATFORM_LIFE_SMALL
+		if(BOULDER_SIZE_MEDIUM)
+			new_rock.platform_lifespan = PLATFORM_LIFE_MEDIUM
+		if(BOULDER_SIZE_LARGE)
+			new_rock.platform_lifespan = PLATFORM_LIFE_LARGE
 	new_rock.update_appearance(UPDATE_ICON_STATE)
 
 	//start the cooldown & return the boulder
@@ -640,3 +655,9 @@
 #undef OVERLAY_OFFSET_START
 #undef OVERLAY_OFFSET_EACH
 #undef MINERALS_PER_BOULDER
+
+/obj/structure/ore_vent/proc/collapse_wave_platforms()
+	for(var/obj/structure/lattice/catwalk/boulder/platform as anything in active_boulder_platforms)
+		if(!QDELETED(platform))
+			platform.pre_self_destruct()
+	active_boulder_platforms.Cut()

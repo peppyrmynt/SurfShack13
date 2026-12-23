@@ -25,6 +25,7 @@
 	var/boulder_size = BOULDER_SIZE_SMALL
 	/// Used in inheriting the icon_state from our parent vent in update_icon.
 	var/boulder_string = "boulder"
+	var/platform_lifespan = PLATFORM_LIFE_DEFAULT
 
 /obj/item/boulder/Initialize(mapload)
 	. = ..()
@@ -185,3 +186,24 @@
 		for(var/obj/item/content as anything in contents)
 			content.forceMove(get_turf(src))
 	qdel(src)
+
+
+/obj/item/boulder/throw_impact(atom/hit_atom, datum/thrownthing/throwingdatum)
+	if(istype(hit_atom, /turf/open/lava))
+		if(create_platform(hit_atom))
+			return
+	return ..()
+
+/// Converts this boulder to a temporary lava crossing.
+/obj/item/boulder/proc/create_platform(turf/open/lava/target, mob/user)
+	if(!istype(target) || (locate(/obj/structure/lattice) in target))
+		if(user)
+			to_chat(user, span_warning("There is already a crossing here!"))
+		return
+	if(user && !user.Adjacent(target))
+		return
+	var/obj/structure/lattice/catwalk/boulder/platform = new(target)
+	addtimer(CALLBACK(platform, TYPE_PROC_REF(/obj/structure/lattice/catwalk/boulder, pre_self_destruct)), max(1, platform_lifespan - 2 SECONDS))
+	visible_message(span_notice("[src] forms a temporary platform on [target]!"))
+	qdel(src)
+	return platform
