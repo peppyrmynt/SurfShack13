@@ -164,6 +164,8 @@
 	pizza_limb.item_flags |= HAND_ITEM | ABSTRACT
 	pizza_limb.interaction_flags_item &= ~INTERACT_ITEM_ATTACK_HAND_PICKUP
 	ADD_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
+	limb.add_color_override("#F2C94C", 100) // golden cheese yellow
+	limb.owner.update_body_parts()
 	RegisterSignal(limb, COMSIG_BODYPART_REMOVED, PROC_REF(on_limb_removed))
 	RegisterSignal(pizza_limb, COMSIG_QDELETING, PROC_REF(on_pizza_deleted))
 	RegisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED, PROC_REF(on_pizza_moved))
