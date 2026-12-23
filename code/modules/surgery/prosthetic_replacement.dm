@@ -77,7 +77,7 @@
 		else
 			to_chat(user, span_warning("[tool] isn't the right type for [target.parse_zone_with_bodypart(target_zone)]."))
 			return SURGERY_STEP_FAIL
-	else if(target_zone == BODY_ZONE_L_ARM || target_zone == BODY_ZONE_R_ARM)
+	else if(target_zone == BODY_ZONE_L_ARM || target_zone == BODY_ZONE_R_ARM || (istype(tool, /obj/item/food/pizzaslice) && target_zone in list(BODY_ZONE_L_LEG, BODY_ZONE_R_LEG)))
 		display_results(
 			user,
 			target,
@@ -128,6 +128,11 @@
 		if(istype(tool, /obj/item/food/pizzaslice))
 			if(!user.temporarilyRemoveItemFromInventory(tool))
 				qdel(bodypart_to_attach)
+				return
+			if(target_zone == BODY_ZONE_L_LEG || target_zone == BODY_ZONE_R_LEG)
+				qdel(tool) // The slice is used to make the leg; legs do not have a hand slot to display it in.
+				bodypart_to_attach.add_color_override("#F2C94C", 100) // golden cheese yellow
+				target.update_body_parts()
 				return
 			bodypart_to_attach.AddComponent(/datum/component/pizza_prosthetic_limb, tool)
 			target_zone == BODY_ZONE_R_ARM ? target.put_in_r_hand(tool) : target.put_in_l_hand(tool)
