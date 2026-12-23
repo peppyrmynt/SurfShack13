@@ -130,12 +130,10 @@
 				qdel(bodypart_to_attach)
 				return
 			if(target_zone == BODY_ZONE_L_LEG || target_zone == BODY_ZONE_R_LEG)
-				qdel(tool) // The slice is used to make the leg; legs do not have a hand slot to display it in.
-				bodypart_to_attach.add_color_override("#F2C94C", 100) // golden cheese yellow
-				target.update_body_parts()
-				return
+				tool.forceMove(bodypart_to_attach) // The slice is stored in the leg until the limb comes off.
 			bodypart_to_attach.AddComponent(/datum/component/pizza_prosthetic_limb, tool)
-			target_zone == BODY_ZONE_R_ARM ? target.put_in_r_hand(tool) : target.put_in_l_hand(tool)
+			if(target_zone == BODY_ZONE_L_ARM || target_zone == BODY_ZONE_R_ARM)
+				target_zone == BODY_ZONE_R_ARM ? target.put_in_r_hand(tool) : target.put_in_l_hand(tool)
 			return
 		if(istype(tool, /obj/item/chainsaw))
 			qdel(tool)
@@ -150,47 +148,66 @@
 	return ..() //if for some reason we fail everything we'll print out some text okay?
 
 
-/// Keeps a pizza slice in the corresponding hand as an attached, removable prosthetic.
+/// Keeps a pizza slice as a weak, yellow prosthetic limb and returns that same slice when removed.
 /datum/component/pizza_prosthetic_limb
 	dupe_mode = COMPONENT_DUPE_UNIQUE
 	var/obj/item/pizza_limb
 	var/initial_item_flags
 	var/initial_interaction_flags
+	var/brute_damage_taken = 0
 
 /datum/component/pizza_prosthetic_limb/Initialize(obj/item/pizza)
 	if(!isbodypart(parent) || !istype(pizza, /obj/item/food/pizzaslice))
 		return COMPONENT_INCOMPATIBLE
 	var/obj/item/bodypart/limb = parent
-	if(!(limb.body_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM)) || !limb.owner)
+	if(!(limb.body_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM, BODY_ZONE_L_LEG, BODY_ZONE_R_LEG)) || !limb.owner)
 		return COMPONENT_INCOMPATIBLE
 	pizza_limb = pizza
 	initial_item_flags = pizza.item_flags
 	initial_interaction_flags = pizza.interaction_flags_item
-	pizza_limb.item_flags |= HAND_ITEM | ABSTRACT
-	pizza_limb.interaction_flags_item &= ~INTERACT_ITEM_ATTACK_HAND_PICKUP
-	ADD_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
+	if(limb.body_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM))
+		pizza_limb.item_flags |= HAND_ITEM | ABSTRACT
+		pizza_limb.interaction_flags_item &= ~INTERACT_ITEM_ATTACK_HAND_PICKUP
+		ADD_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
 	limb.add_color_override("#F2C94C", 100) // golden cheese yellow
+	limb.speed_modifier = 2
+	limb.owner.update_bodypart_speed_modifier()
 	limb.owner.update_body_parts()
 	RegisterSignal(limb, COMSIG_BODYPART_REMOVED, PROC_REF(on_limb_removed))
+	RegisterSignal(limb.owner, COMSIG_CARBON_LIMB_DAMAGED, PROC_REF(on_limb_damaged))
 	RegisterSignal(pizza_limb, COMSIG_QDELETING, PROC_REF(on_pizza_deleted))
 	RegisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED, PROC_REF(on_pizza_moved))
 
 /datum/component/pizza_prosthetic_limb/UnregisterFromParent()
-	UnregisterSignal(parent, COMSIG_BODYPART_REMOVED)
-	if(pizza_limb)
+	var/obj/item/bodypart/limb = parent
+	if(limb.owner)
+		UnregisterSignal(limb.owner, COMSIG_CARBON_LIMB_DAMAGED)
+	UnregisterSignal(limb, COMSIG_BODYPART_REMOVED)
+	if(pizza_limb && !QDELETING(pizza_limb))
 		UnregisterSignal(pizza_limb, list(COMSIG_QDELETING, COMSIG_MOVABLE_MOVED))
 		REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
 		pizza_limb.item_flags = initial_item_flags
 		pizza_limb.interaction_flags_item = initial_interaction_flags
 
+/datum/component/pizza_prosthetic_limb/proc/on_limb_damaged(mob/living/carbon/source, obj/item/bodypart/damaged_limb, brute_damage, burn_damage)
+	SIGNAL_HANDLER
+	if(damaged_limb != parent || brute_damage <= 0)
+		return
+	brute_damage_taken += brute_damage
+	if(brute_damage_taken < 5)
+		return
+	damaged_limb.dismember(dam_type = BRUTE, silent = FALSE)
+	return COMPONENT_PREVENT_LIMB_DAMAGE
+
 /datum/component/pizza_prosthetic_limb/proc/on_limb_removed(obj/item/bodypart/source, mob/living/carbon/old_owner)
 	SIGNAL_HANDLER
+	UnregisterSignal(old_owner, COMSIG_CARBON_LIMB_DAMAGED)
 	if(!pizza_limb || QDELETING(pizza_limb))
 		return
+	UnregisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED)
 	REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
 	pizza_limb.item_flags = initial_item_flags
 	pizza_limb.interaction_flags_item = initial_interaction_flags
-	UnregisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED)
 	pizza_limb.forceMove(old_owner.drop_location())
 
 /datum/component/pizza_prosthetic_limb/proc/on_pizza_deleted(obj/item/source)
@@ -201,6 +218,7 @@
 /datum/component/pizza_prosthetic_limb/proc/on_pizza_moved(obj/item/source, atom/old_loc, atom/new_loc)
 	SIGNAL_HANDLER
 	var/obj/item/bodypart/limb = parent
-	if(limb.owner == new_loc)
+	var/atom/expected_location = (limb.body_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM)) ? limb.owner : limb
+	if(expected_location == new_loc)
 		return
 	qdel(limb)
