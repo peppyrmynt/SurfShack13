@@ -29,14 +29,22 @@ SUBSYSTEM_DEF(modular_computers)
 	///When will the next coupon drop?
 	var/next_discount = 0
 
+	/// Shared Crate Tycoon profiles, keyed by account/character-slot save path.
+	var/list/datum/crate_tycoon_profile/crate_tycoon_profiles = list()
+
 /datum/controller/subsystem/modular_computers/Initialize()
 	build_software_lists()
 	initialized = TRUE
 	return SS_INIT_SUCCESS
 
 /datum/controller/subsystem/modular_computers/fire(resumed = FALSE)
+	save_crate_tycoon_profiles()
 	if(discount_coupons && world.time >= next_discount)
 		announce_coupon()
+
+/datum/controller/subsystem/modular_computers/Shutdown()
+	save_crate_tycoon_profiles()
+	return ..()
 
 ///Generate new coupon codes that can be redeemed with the Coupon Master App
 /datum/controller/subsystem/modular_computers/proc/announce_coupon()
