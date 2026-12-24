@@ -1,6 +1,7 @@
 import {
   Box,
   Button,
+  DmIcon,
   Icon,
   NoticeBox,
   Section,
@@ -32,7 +33,7 @@ type Data = {
   upgrades: Upgrade[];
 };
 
-export function NtosCrateTycoon() {
+export function NtosChappyPuncher() {
   const { act, data } = useBackend<Data>();
   const {
     available,
@@ -53,34 +54,42 @@ export function NtosCrateTycoon() {
         ) : (
           <Stack vertical>
             <Stack.Item>
-              <Section title="Your cargo empire">
+              <Section title="Exosuit sparring simulator">
                 <Box textAlign="center">
-                  <Icon name="boxes-stacked" size={3} color="average" />
+                  <DmIcon
+                    icon="icons/mob/rideables/mecha.dmi"
+                    icon_state="gygax"
+                    width="72px"
+                    height="72px"
+                    fallback={<Icon name="robot" size={3} color="average" />}
+                  />
                   <Box fontSize="28px" bold mt={1}>
-                    {balance.toLocaleString()} crates
+                    {balance.toLocaleString()} punches
                   </Box>
                   <Box color="label">
-                    {per_second.toLocaleString()} crates/sec
+                    {per_second.toLocaleString()} punches/sec
                   </Box>
                   <Button
                     fluid
                     mt={2}
                     mb={1}
                     fontSize="18px"
-                    icon="box"
+                    icon="hand-fist"
                     disabled={balance >= balance_cap}
-                    onClick={() => act('pack')}
+                    onClick={() => act('punch')}
                   >
-                    Pack a crate (+{per_click})
+                    Punch Chappy (+{per_click})
                   </Button>
                   {balance >= balance_cap && (
-                    <Box color="average">Warehouse full! Buy an upgrade.</Box>
+                    <Box color="average">
+                      Training score capped! Buy a mech upgrade.
+                    </Box>
                   )}
                 </Box>
               </Section>
             </Stack.Item>
             <Stack.Item>
-              <Section title="Automation and equipment">
+              <Section title="Mech bay upgrades">
                 <Stack vertical>
                   {upgrades.map((upgrade) => {
                     const maxed = upgrade.level >= upgrade.max_level;
@@ -116,8 +125,8 @@ export function NtosCrateTycoon() {
             <Stack.Item>
               <Section title={'Character slot ' + slot}>
                 Progress autosaves and carries over to future shifts. Automation
-                earns up to 8 hours of crates while away. Crates are virtual and
-                cannot be exchanged for station credits or items.
+                earns up to 8 hours of punches while away. All mechs and punches
+                are simulated; no station credits or items are awarded.
               </Section>
             </Stack.Item>
           </Stack>
