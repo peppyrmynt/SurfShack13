@@ -56,6 +56,7 @@
 	if(!smoothing_flags)
 		update_appearance()
 	RegisterSignal(src, COMSIG_ATOM_AFTER_SUCCESSFUL_INITIALIZED_ON, PROC_REF(on_atom_inited))
+	RegisterSignal(src, SIGNAL_REMOVETRAIT(TRAIT_LAVA_STOPPED), PROC_REF(drop_contents_into_lava))
 
 /turf/open/lava/Destroy()
 	UnregisterSignal(src, COMSIG_ATOM_AFTER_SUCCESSFUL_INITIALIZED_ON)
@@ -207,6 +208,10 @@
 /turf/open/lava/TakeTemperature(temp)
 
 /turf/open/lava/attackby(obj/item/C, mob/user, params)
+	if(istype(C, /obj/item/boulder))
+		var/obj/item/boulder/boulder = C
+		boulder.create_platform(src, user)
+		return TRUE
 	..()
 	if(istype(C, /obj/item/stack/rods/lava))
 		var/obj/item/stack/rods/lava/R = C
@@ -479,3 +484,9 @@
 	initial_gas_mix = OPENTURF_DEFAULT_ATMOS
 	slowdown = 0
 	fish_source_type = null
+
+/turf/open/lava/proc/drop_contents_into_lava()
+	SIGNAL_HANDLER
+	for(var/atom/movable/each_content as anything in contents.Copy())
+		if(!QDELETED(each_content))
+			on_atom_inited(src, each_content)

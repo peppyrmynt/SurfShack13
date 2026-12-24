@@ -133,6 +133,8 @@
 	if(!SSmapping.level_trait(T.z,ZTRAIT_STATION))
 		return FALSE
 	if(!istype(T, /turf/open))
+		if(locate(/obj/structure/transport/linear) in T.contents)
+			return TRUE
 		return FALSE
 	return TRUE
 

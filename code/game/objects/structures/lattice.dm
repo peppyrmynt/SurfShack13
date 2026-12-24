@@ -59,7 +59,8 @@
 		return T.attackby(C, user) //hand this off to the turf instead (for building plating, catwalks, etc)
 
 /obj/structure/lattice/atom_deconstruct(disassembled = TRUE)
-	new build_material(get_turf(src), number_of_mats)
+	if(!isnull(build_material) && number_of_mats >= 1)
+		new build_material(get_turf(src), number_of_mats)
 
 /obj/structure/lattice/rcd_vals(mob/user, obj/item/construction/rcd/the_rcd)
 	if(the_rcd.mode == RCD_TURF)
@@ -167,4 +168,43 @@
 	var/turf/turf_we_place_on = get_turf(src)
 	turf_we_place_on.place_on_top(/turf/open/floor/plating, flags = CHANGETURF_INHERIT_AIR)
 
+	qdel(src)
+
+
+/// A temporary bridge across lava, or a permanent platform when mapped directly.
+/obj/structure/lattice/catwalk/boulder
+	name = "boulder platform"
+	desc = "A boulder floating on molten lava."
+	icon = 'icons/obj/smooth_structures/boulder_platform.dmi'
+	icon_state = "boulder_platform-0"
+	base_icon_state = "boulder_platform"
+	smoothing_groups = SMOOTH_GROUP_BOULDER_PLATFORM
+	canSmoothWith = SMOOTH_GROUP_BOULDER_PLATFORM + SMOOTH_GROUP_FLOOR_LAVA
+	build_material = null
+	resistance_flags = FIRE_PROOF | LAVA_PROOF
+	var/collapsing = FALSE
+
+/obj/structure/lattice/catwalk/boulder/Initialize(mapload)
+	. = ..()
+	AddElement(/datum/element/elevation, pixel_shift = 8)
+
+/obj/structure/lattice/catwalk/boulder/attackby(obj/item/attacking_item, mob/user, params)
+	if(istype(attacking_item, /obj/item/stack/tile))
+		balloon_alert(user, "too unstable!")
+		return TRUE
+	return ..()
+
+/obj/structure/lattice/catwalk/boulder/rcd_vals(mob/user, obj/item/construction/rcd/the_rcd)
+	return FALSE
+
+/obj/structure/lattice/catwalk/boulder/proc/pre_self_destruct()
+	if(collapsing)
+		return
+	collapsing = TRUE
+	animate(src, alpha = 0, time = 2 SECONDS, pixel_y = -16, easing = QUAD_EASING|EASE_IN)
+	addtimer(CALLBACK(src, PROC_REF(self_destruct)), 2 SECONDS)
+
+/obj/structure/lattice/catwalk/boulder/proc/self_destruct()
+	visible_message(span_warning("[src] sinks into the lava!"))
+	playsound(src, 'sound/effects/gas_hissing.ogg', 20)
 	qdel(src)
