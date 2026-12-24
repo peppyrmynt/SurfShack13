@@ -162,11 +162,11 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
         await self.service.game_command({"cmd": "register", "userCode": code})
         return self.service.sessions[code].token
 
-    async def connect(self, token):
+    async def connect(self, token, has_microphone=True):
         ws = await self.client.ws_connect("/ws", headers={"Origin": CFG["public_url"]})
         await ws.send_json({"event": "join", "data": {"sessionId": token}})
         await self.read_event(ws, "ice_servers")
-        await ws.send_json({"event": "mic_access_granted"})
+        await ws.send_json({"event": "voice_ready", "data": {"has_microphone": has_microphone}})
         await self.read_event(ws, "loc")
         return ws
 
@@ -189,6 +189,60 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("invalid", (await self.read_event(bad, "update"))["data"])
         await bad.close()
         await a2.close()
+        await b.close()
+
+    async def test_no_microphone_can_receive_in_both_peer_orderings(self):
+        for listener, speaker in ((A, B), (B, A)):
+            with self.subTest(listener=listener):
+                token = await self.register(listener)
+                listening = await self.connect(token, has_microphone=False)
+                talking = await self.connect(await self.register(speaker))
+                await self.service.game_command({"cmd": "loc", "1_room_living": {listener: [1, 1], speaker: [2, 1]}})
+                self.assertEqual((await self.read_event(listening, "loc"))["modes"], {speaker: "listen"})
+                self.assertEqual((await self.read_event(talking, "loc"))["modes"], {listener: "talk"})
+                # The no-mic user can negotiate WebRTC in either code ordering.
+                first, second = (listening, talking) if listener < speaker else (talking, listening)
+                first_code, second_code = sorted((listener, speaker))
+                await first.send_json({"event": "offer", "data": {"to": second_code, "offer": {"type": "offer", "sdp": "audio"}}})
+                self.assertEqual((await self.read_event(second, "offer"))["from"], first_code)
+                await second.send_json({"event": "answer", "data": {"to": first_code, "answer": {"type": "answer", "sdp": "audio"}}})
+                self.assertEqual((await self.read_event(first, "answer"))["from"], second_code)
+                await listening.close()
+                self.assertEqual(await self.read_event(talking, "loc"), {"none": 1})
+                # Reconnecting with no microphone restores listening, not speaking.
+                listening = await self.connect(token, has_microphone=False)
+                self.assertEqual((await self.read_event(talking, "loc"))["modes"], {listener: "talk"})
+                self.assertEqual(self.service.graph[listener]["modes"], {speaker: "listen"})
+                await listening.close()
+                await talking.close()
+                await self.service.game_command({"cmd": "loc"})
+
+    async def test_enable_and_disable_microphone_without_rejoining(self):
+        a = await self.connect(await self.register(A), has_microphone=False)
+        b = await self.connect(await self.register(B), has_microphone=False)
+        await self.service.game_command({"cmd": "loc", "room_noprox": {A: [1, 1], B: [1, 1]}})
+        self.assertEqual(self.service.graph[A], {"none": 1})
+        self.assertEqual(self.service.graph[B], {"none": 1})
+        # A fake speaking notification from a microphone-free client is ignored.
+        await a.send_json({"event": "voice_activity", "data": {"active": True}})
+        await asyncio.sleep(.2)
+        self.assertFalse(any(d.get("voice_activity") == A and d.get("active") for d in self.callbacks))
+        await b.send_json({"event": "voice_ready", "data": {"has_microphone": True}})
+        self.assertEqual((await self.read_event(a, "loc"))["modes"], {B: "listen"})
+        self.assertEqual((await self.read_event(b, "loc"))["modes"], {A: "talk"})
+        await a.send_json({"event": "voice_ready", "data": {"has_microphone": True}})
+        self.assertEqual((await self.read_event(a, "loc"))["modes"], {})
+        self.assertEqual((await self.read_event(b, "loc"))["modes"], {})
+        await a.send_json({"event": "voice_activity", "data": {"active": True}})
+        await asyncio.sleep(.2)
+        self.assertTrue(any(d.get("voice_activity") == A and d.get("active") for d in self.callbacks))
+        await a.send_json({"event": "voice_ready", "data": {"has_microphone": False}})
+        self.assertEqual((await self.read_event(a, "loc"))["modes"], {B: "listen"})
+        self.assertEqual((await self.read_event(b, "loc"))["modes"], {A: "talk"})
+        await asyncio.sleep(.05)
+        self.assertFalse(self.service.sessions[A].voice)
+        self.assertEqual(sum(d.get("confirmed") == A for d in self.callbacks), 1)
+        await a.close()
         await b.close()
 
     async def test_admin_ghost_toggle_refreshes_connected_clients(self):

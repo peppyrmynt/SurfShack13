@@ -31,7 +31,7 @@ let isDeafened = false;
 let isManuallyMuted = false;
 let mutedBeforeDeafen = false;
 let micError = null; // shown instead of "connected" while we have no microphone
-let micAttempted = false; // once true we join voice, with or without a mic (listen-only)
+let micRequestId = 0; // discard permission requests that resolve after switching to listening mode
 let isMicTesting = false;
 let previousDeafenedState = false;
 let testAudioContext = null;
@@ -42,7 +42,9 @@ let sinkId = null; // Output device ID
 let darkMode = true;
 
 // Link token stays in the fragment and is sent only over the same-origin WSS connection.
-const sessionId = new URLSearchParams(window.location.hash.slice(1)).get('sessionId');
+const linkParams = new URLSearchParams(window.location.hash.slice(1));
+const sessionId = linkParams.get('sessionId');
+const joinWithoutMicrophone = linkParams.get('listenOnly') === '1';
 let ICE_SERVERS = [];
 function setIceServers(servers) {
     if (Array.isArray(servers) && servers.length) ICE_SERVERS = servers;
@@ -134,45 +136,82 @@ function updateStatus(message) {
 // Browsers can start audio suspended until the user clicks the page, which silently
 // kills both the outgoing mic (gain node) and voice activity detection.
 function resumeAudio() {
-    let blocked = false;
+    const jobs = [];
     [gainAudioContext, vadAudioContext].forEach(ctx => {
-        if (ctx && ctx.state === 'suspended') {
-            ctx.resume().catch(() => {});
-            blocked = true;
-        }
+        if (ctx && ctx.state === 'suspended') jobs.push(ctx.resume());
     });
+    // Call play during the click, before awaiting anything: this is required for
+    // browsers that block autoplay, especially when there is no mic permission.
     audioElements.forEach(audio => {
-        if (audio.paused && audio.srcObject) {
-            audio.play().catch(() => {});
-            blocked = true;
+        if (audio.paused && audio.srcObject) jobs.push(audio.play());
+    });
+    if (!jobs.length) return;
+    Promise.allSettled(jobs).then(results => {
+        if (results.some(result => result.status === 'rejected')) {
+            checkAudioBlocked();
+        } else if (socket?.connected) {
+            updateStatus(micError || 'Connected successfully');
         }
     });
-    return blocked;
 }
 
 function checkAudioBlocked() {
     const suspended = [gainAudioContext, vadAudioContext].some(ctx => ctx && ctx.state === 'suspended');
-    if (suspended) updateStatus('Click anywhere on this page to enable audio');
+    const blockedPlayback = [...audioElements.values()].some(audio => audio.srcObject && audio.paused && !audio.muted);
+    if (suspended || blockedPlayback) updateStatus('Click Enable audio to allow voice playback');
 }
 
-// localStream.getTracks() misses the real microphone track (it's swapped for the gain output),
-// so stopping only those left the old mic captured after switching devices.
+// Status describes the microphone but the session is always ready to receive
+// audio, even if the permission prompt has not been answered yet.
+function reportVoiceReady() {
+    if (socket?.connected) {
+        socket.emit('voice_ready', { has_microphone: Boolean(localStream && rawMicTrack?.readyState === 'live') });
+    }
+}
+
+// localStream's original microphone is swapped for the gain output. Stop both,
+// remove any sender tracks, and shut down the capture-only audio processors.
 function stopLocalStream() {
+    if (localStream && isMicTesting) toggleMicTest();
+    if (isVoiceActive) {
+        isVoiceActive = false;
+        handleVoiceActivityChange(false);
+    }
     if (localStream) localStream.getTracks().forEach(track => track.stop());
     if (rawMicTrack) rawMicTrack.stop();
     localStream = null;
     rawMicTrack = null;
+    if (vadTimer) clearInterval(vadTimer);
+    vadTimer = null;
+    if (vadAudioContext) vadAudioContext.close().catch(() => {});
+    if (gainAudioContext) gainAudioContext.close().catch(() => {});
+    vadAudioContext = gainAudioContext = null;
+    vadSource = vadAnalyser = gainNode = null;
+    updateAudioSenders();
+}
+
+function listenWithoutMicrophone(message = 'Listening without a microphone. Try microphone again to talk.') {
+    ++micRequestId;
+    stopLocalStream();
+    micError = message;
+    reportVoiceReady();
+    if (socket?.connected) updateStatus(micError);
 }
 
 // Audio Device Management
 async function populateDevices() {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const audioInputs = devices.filter(device => device.kind === 'audioinput');
-    const audioOutputs = devices.filter(device => device.kind === 'audiooutput');
-
-    // keep the chosen devices selected when the list refreshes (e.g. a headset is plugged in)
-    fillDeviceSelect(document.getElementById('audioInput'), audioInputs, rawMicTrack && rawMicTrack.getSettings().deviceId, 'Default Input');
-    fillDeviceSelect(document.getElementById('audioOutput'), audioOutputs, sinkId, 'Default Output');
+    // enumerateDevices and mediaDevices are optional for receiving WebRTC audio.
+    // Some browsers do not expose the capture API to users with no device.
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const audioInputs = devices.filter(device => device.kind === 'audioinput');
+        const audioOutputs = devices.filter(device => device.kind === 'audiooutput');
+        fillDeviceSelect(document.getElementById('audioInput'), audioInputs, rawMicTrack && rawMicTrack.getSettings().deviceId, 'Default Input');
+        fillDeviceSelect(document.getElementById('audioOutput'), audioOutputs, sinkId, 'Default Output');
+    } catch (err) {
+        console.warn('Could not enumerate audio devices:', err);
+    }
 }
 
 function fillDeviceSelect(select, devices, currentId, fallbackLabel) {
@@ -188,62 +227,63 @@ function fillDeviceSelect(select, devices, currentId, fallbackLabel) {
 }
 
 async function handleInputChange(event) {
-    const deviceId = event.target.value;
-    let stream;
-    try {
-        stream = await navigator.mediaDevices.getUserMedia({
-            audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true }
-        });
-    } catch (err) {
-        console.error('Failed to switch microphone:', err);
-        updateStatus('Could not use that microphone');
-        return;
-    }
-    stopLocalStream();
-    localStream = stream;
-
-    setupGainNode(localStream);
-    setupVoiceActivityDetection();
-    updateAudioSenders();
-
-    if (isMicTesting) {
-        stopMicTestPlayback();
-        startMicTestPlayback();
-    }
+    if (event.target.value) await getMic(event.target.value);
 }
 
 async function handleOutputChange(event) {
     sinkId = event.target.value;
     audioElements.forEach(audio => {
-        audio.setSinkId(sinkId).catch(err => console.error('setSinkId failed:', err));
+        if (audio.setSinkId) audio.setSinkId(sinkId).catch(err => console.error('setSinkId failed:', err));
     });
 }
 
 // Microphone Access
-async function getMic() {
+async function getMic(deviceId = null) {
+    if (socket?.stopped) return;
+    const requestId = ++micRequestId;
+    let stream = null;
     try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true }
-        });
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access unavailable');
+        const audio = { echoCancellation: true, noiseSuppression: true };
+        if (deviceId) audio.deviceId = { exact: deviceId };
+        stream = await navigator.mediaDevices.getUserMedia({ audio });
+        // The user may have clicked Listen without microphone while the native
+        // permission prompt was still pending, or closed/replaced this session.
+        if (requestId !== micRequestId || socket?.stopped) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
+        if (!stream.getAudioTracks().length) throw new Error('No audio track');
         stopLocalStream();
         localStream = stream;
         setupGainNode(localStream);
-        await populateDevices();
         setupVoiceActivityDetection();
-        updateAudioSenders();
-        if (micError) updateStatus(socket.connected ? 'Connected successfully' : 'Connecting...');
+        const inputTrack = rawMicTrack;
+        inputTrack.addEventListener('ended', () => {
+            if (rawMicTrack === inputTrack) listenWithoutMicrophone('Microphone disconnected. Still listening.');
+        });
         micError = null;
+        reportVoiceReady();
+        updateAudioSenders();
+        if (socket?.connected) updateStatus('Connected successfully');
         checkAudioBlocked();
     } catch (err) {
-        console.error('Failed to get microphone access:', err);
-        // no mic: still join and listen. Others can't hear us until a mic works.
-        micError = `Listening only: microphone blocked or missing (${err.name}). Click "try microphone again" to talk`;
-        updateStatus(micError);
+        if (requestId !== micRequestId || socket?.stopped) return;
+        console.warn('Microphone unavailable:', err);
+        // A failed device switch can leave the previous mic working. Otherwise
+        // close any partially initialized capture and continue receiving voice.
+        if (!localStream || stream === localStream) {
+            if (stream) stream.getTracks().forEach(track => track.stop());
+            listenWithoutMicrophone('Listening only: microphone unavailable. Try microphone again to talk.');
+        } else {
+            if (stream) stream.getTracks().forEach(track => track.stop());
+            if (socket?.connected) updateStatus('Could not switch microphone');
+        }
     }
-    micAttempted = true;
-    // tells the game we're ready for voice. If not connected yet, the 'connect' handler sends it.
-    if (socket.connected) socket.emit('mic_access_granted');
+    // Device enumeration must never delay joining or prevent audio playback.
+    await populateDevices();
 }
+
 // Gain and Volume Control
 function setupGainNode(stream) {
     const audioTrack = stream.getAudioTracks()[0];
@@ -440,9 +480,8 @@ function handleVoiceActivityChange(active) {
 
 // Mute/Deafen Controls
 function updateAudioSenders() {
-    if (!localStream) return;
-    const shouldSend = !isManuallyMuted && !isDeafened && isVoiceActive;
-    const track = shouldSend ? localStream.getAudioTracks()[0] : null;
+    const shouldSend = localStream && !isManuallyMuted && !isDeafened && isVoiceActive;
+    const track = shouldSend ? localStream.getAudioTracks()[0] || null : null;
     audioSenders.forEach((sender, userCode) => {
         const peerTrack = peerModes.get(userCode) === 'listen' ? null : track;
         if (sender.track === peerTrack) return;
@@ -456,7 +495,6 @@ function toggleMute(forceMute = false) {
         toggleDeafen();
         return;
     }
-    if (!localStream) return;
     isManuallyMuted = forceMute ? true : !isManuallyMuted;
     if (isManuallyMuted && isVoiceActive) {
         isVoiceActive = false;
@@ -532,17 +570,18 @@ function createPeerConnection(userCode, sendOffer) {
 
     const audio = document.createElement('audio');
     audio.autoplay = true;
-    if (sinkId) audio.setSinkId(sinkId).catch(err => console.error('setSinkId failed:', err));
+    audio.playsInline = true;
+    if (sinkId && audio.setSinkId) audio.setSinkId(sinkId).catch(err => console.error('setSinkId failed:', err));
     audio.muted = isDeafened;
     audio.volume = peerModes.get(userCode) === 'talk' ? 0 : document.getElementById('volume_slider').value;
     document.body.appendChild(audio);
     audioElements.set(userCode, audio);
 
-    const track = localStream ? localStream.getAudioTracks()[0] : null;
-    if (track) {
-        audioSenders.set(userCode, pc.addTrack(track, localStream));
-    } else if (sendOffer) {
-        // always offer an audio line, even without a mic yet, so we can still hear the other side
+    // The offer always includes one bidirectional audio transceiver, even on
+    // machines without a capture device. An answerer uses the offered line
+    // after setting the remote description. A mic can be attached later with
+    // replaceTrack(), without negotiating a new media line or blocking playback.
+    if (sendOffer) {
         audioSenders.set(userCode, pc.addTransceiver('audio', { direction: 'sendrecv' }).sender);
     }
     updateAudioSenders(); // Apply current state
@@ -566,13 +605,18 @@ function createPeerConnection(userCode, sendOffer) {
     };
     pc.ontrack = (event) => {
         audio.srcObject = event.streams[0] || new MediaStream([event.track]);
-        audio.play().catch(() => checkAudioBlocked());
+        updateVolumes();
+        audio.play().catch(() => {
+            if (peerConnections.get(userCode) === pc) checkAudioBlocked();
+        });
     };
 
     if (sendOffer) {
         pc.createOffer()
             .then(offer => pc.setLocalDescription(offer))
-            .then(() => socket.emit('offer', { to: userCode, offer: pc.localDescription }))
+            .then(() => {
+                if (peerConnections.get(userCode) === pc) socket.emit('offer', { to: userCode, offer: pc.localDescription });
+            })
             .catch(err => {
                 console.error('Failed to create offer:', err);
                 // updateStatus(`Failed to create WebRTC offer for ${userCode}: ${err.message}. Check microphone permissions, browser compatibility, or network stability.`);
@@ -655,7 +699,7 @@ function setupSocketHandlers() {
     socket.on('connect', () => {
         // also runs after the WebSocket reconnects, the server needs to know who we are again
         socket.emit('join', { sessionId: sessionId });
-        if (micAttempted) socket.emit('mic_access_granted');
+        reportVoiceReady();
     });
 
     socket.on('ice_servers', setIceServers);
@@ -674,7 +718,7 @@ function setupSocketHandlers() {
             .then(() => flushCandidates(from, pc))
             .then(() => {
                 // make sure we answer with our mic on the negotiated audio line
-                const transceiver = pc.getTransceivers().find(t => t.mid !== null);
+                const transceiver = pc.getTransceivers().find(t => t.mid !== null && t.receiver.track.kind === 'audio');
                 if (transceiver) {
                     transceiver.direction = 'sendrecv';
                     audioSenders.set(from, transceiver.sender);
@@ -683,7 +727,9 @@ function setupSocketHandlers() {
             })
             .then(() => pc.createAnswer())
             .then(answer => pc.setLocalDescription(answer))
-            .then(() => socket.emit('answer', { to: from, answer: pc.localDescription }))
+            .then(() => {
+                if (peerConnections.get(from) === pc) socket.emit('answer', { to: from, answer: pc.localDescription });
+            })
             .catch(err => console.error('Error handling offer:', err));
     });
 
@@ -748,6 +794,7 @@ function closePeerConnections() {
 }
 
 function cleanupConnections() {
+    ++micRequestId;
     closePeerConnections();
     stopLocalStream();
 }
@@ -764,21 +811,21 @@ function setupUIListeners() {
     });
 
     // any click or key press unlocks audio if the browser blocked it
-    document.addEventListener('click', () => {
-        if (resumeAudio()) updateStatus('Audio enabled');
-    });
-    document.addEventListener('keydown', () => resumeAudio());
+    document.addEventListener('click', resumeAudio);
+    document.addEventListener('keydown', resumeAudio);
 
     // Buttons
 	document.getElementById('dark_mode_toggle').addEventListener('click', toggleDarkMode)
-    document.getElementById('mic').addEventListener('click', getMic);
+    document.getElementById('mic').addEventListener('click', () => getMic());
+    document.getElementById('listen_without_mic').addEventListener('click', () => listenWithoutMicrophone());
+    // The Enable audio button shares the document click handler to retain user activation.
     document.getElementById('mute_toggle').addEventListener('click', () => toggleMute());
     document.getElementById('deafen_toggle').addEventListener('click', () => toggleDeafen());
     document.getElementById('settings_button').addEventListener('click', toggleSettings);
     document.querySelector('.mic_test_container button').addEventListener('click', toggleMicTest);
 
     // Device changes
-    navigator.mediaDevices.addEventListener('devicechange', populateDevices);
+    navigator.mediaDevices?.addEventListener?.('devicechange', populateDevices);
     document.getElementById('audioInput').addEventListener('change', handleInputChange);
     document.getElementById('audioOutput').addEventListener('change', handleOutputChange);
 
@@ -790,7 +837,6 @@ function setupUIListeners() {
 
     // Cleanup on unload
     window.addEventListener('unload', () => {
-        if (vadAudioContext) vadAudioContext.close();
         cleanupConnections();
     });
 }
@@ -805,10 +851,12 @@ function toggleSettings() {
 async function init() {
     if (!sessionId) { updateStatus('Use Join in BYOND to get a voice link.'); return; }
     socket = new VoiceSocket();
-    setupSocketHandlers(); // joins on 'connect'
-    socket.connect();
+    setupSocketHandlers(); // joins on 'connect', independently of mic permissions
     setupUIListeners();
-    await getMic();
+    if (joinWithoutMicrophone) listenWithoutMicrophone();
+    socket.connect();
+    if (joinWithoutMicrophone) await populateDevices();
+    else await getMic();
 }
 
 init();

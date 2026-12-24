@@ -92,12 +92,12 @@ async def notify_game(port, data):
         LOG.warning("BYOND callback failed (%s)", next(iter(data)))
 
 
-def build_graph(packet, active):
+def build_graph(packet, active, without_microphone=()):
     """Return distances and one-way modes for connected users only."""
     peers = {code: {} for code in active}
     modes = {code: {} for code in active}
     falloff = {code: {} for code in active}
-    cant_speak = set(packet.get("cant_speak") or [])
+    cant_speak = set(packet.get("cant_speak") or []) | set(without_microphone)
     cant_hear = set(packet.get("cant_hear") or [])
     rooms = {key: {code: pos for code, pos in room.items()
                    if code in active and isinstance(pos, list) and len(pos) >= 2
@@ -175,6 +175,7 @@ class Session:
     expires: float
     ws: web.WebSocketResponse | None = None
     ready: bool = False
+    has_microphone: bool = False
     last_packet: dict | None = None
     last_voice: float = 0
     voice: bool = False
@@ -222,7 +223,8 @@ class Service:
 
     async def publish(self):
         active = {s.code for s in self.sessions.values() if s.ws is not None and not s.ws.closed and s.ready}
-        self.graph = build_graph(self.locations, active)
+        without_microphone = {code for code in active if not self.sessions[code].has_microphone}
+        self.graph = build_graph(self.locations, active, without_microphone)
         for code, packet in self.graph.items():
             session = self.sessions[code]
             if packet != session.last_packet:
@@ -303,10 +305,26 @@ class Service:
         if session.ws is not ws:
             return
         code = session.code
-        if event == "mic_access_granted":
+        if event in ("voice_ready", "mic_access_granted"):
+            # Hearing does not require microphone access. Keep the legacy event
+            # for clients still running the previous voicechat page.
+            has_microphone = True if event == "mic_access_granted" else data.get("has_microphone")
+            if not isinstance(has_microphone, bool):
+                return
+            changed = not session.ready or session.has_microphone != has_microphone
+            session.has_microphone = has_microphone
             if not session.ready:
                 session.ready = True
                 self.background(self.notify({"confirmed": code}))
+            if not has_microphone:
+                if session.voice_task:
+                    session.voice_task.cancel()
+                    session.voice_task = None
+                session.pending_voice = False
+                if session.voice:
+                    session.voice = False
+                    self.background(self.notify({"voice_activity": code, "active": False}))
+            if changed:
                 await self.publish()
         elif event == "disconnect_page":
             self.background(self.notify({"disconnect": code}))
@@ -335,7 +353,7 @@ class Service:
                 if isinstance(value, dict):
                     await self.emit(other.ws, event, {"from": code, key: value})
         elif event == "voice_activity":
-            if not session.ready or not isinstance(data.get("active"), bool):
+            if not session.ready or not session.has_microphone or not isinstance(data.get("active"), bool):
                 return
             session.pending_voice = data["active"]
             if session.voice_task is None:
@@ -373,6 +391,7 @@ class Service:
                 session.expires = math.inf
                 old = session.ws
                 session.ws, session.ready, session.last_packet = ws, False, None
+                session.has_microphone = False
                 if old and old is not ws:
                     if session.voice_task:
                         session.voice_task.cancel()
@@ -411,6 +430,7 @@ class Service:
             async with self.lock:
                 if session and session.ws is ws and self.sessions.get(session.code) is session:
                     session.ws, session.ready, session.last_packet = None, False, None
+                    session.has_microphone = False
                     if session.voice_task:
                         session.voice_task.cancel()
                         session.voice_task = None

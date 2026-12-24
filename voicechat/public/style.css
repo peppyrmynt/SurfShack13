@@ -184,3 +184,8 @@ select {
     transition: width var(--transition-fast);
     background-color: grey; /* Default; overridden by JS */
 }
+
+.voice-action {
+    width: 298px;
+    margin-bottom: 3px;
+}

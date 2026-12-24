@@ -9,7 +9,7 @@
 	return .
 
 // Register over the private socket before issuing a cryptographically random browser link.
-/datum/controller/subsystem/voicechat/proc/join_vc(client/C, external = FALSE)
+/datum/controller/subsystem/voicechat/proc/join_vc(client/C, external = FALSE, listen_only = FALSE)
 	if(!C || !actually_initialized)
 		return
 	var/existing_userCode = client_userCode_map[C]
@@ -18,7 +18,7 @@
 	var/userCode = generate_userCode(C)
 	userCode_client_map[userCode] = C
 	client_userCode_map[C] = userCode
-	pending_joins[userCode] = external ? TRUE : FALSE
+	pending_joins[userCode] = list("external" = external, "listen_only" = listen_only)
 	RegisterSignal(C, COMSIG_QDELETING, PROC_REF(on_client_leaving_game), override = TRUE)
 	if(!send_json(alist(cmd = "register", userCode = userCode)))
 		disconnect(userCode)
@@ -28,19 +28,21 @@
 	if(!(userCode in pending_joins) || !actually_initialized)
 		return
 	var/client/C = userCode_client_map[userCode]
-	var/external = pending_joins[userCode]
+	var/list/join_options = pending_joins[userCode]
 	pending_joins.Remove(userCode)
 	if(!C || !istext(session_id) || !istext(public_url) || findtext(public_url, "https://") != 1)
 		return
 	// Fragment keeps the bearer token out of web-server request logs and Referrer headers.
 	var/web_link = "[public_url]/voicechat.html#sessionId=[session_id]"
-	if(external)
+	if(join_options["listen_only"])
+		web_link += "&listenOnly=1"
+	if(join_options["external"])
 		C << browse("<html><h4>[html_encode(web_link)]</h4><p>Paste into a browser that supports WebRTC.</p></html>", "window=voicechat_help")
 	else
 		C << link(web_link)
 
 
-// Confirms userCode when browser and mic access are granted
+// Confirms userCode when the browser is ready to receive voice, even without a microphone.
 /datum/controller/subsystem/voicechat/proc/confirm_userCode(userCode)
 	if(!userCode || (userCode in vc_clients))
 		return

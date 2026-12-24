@@ -7,6 +7,14 @@
 		return
 	SSvoicechat.join_vc(client)
 
+/mob/verb/join_without_microphone()
+	set name = "Join Without Microphone"
+	set category = "ProxChat"
+	if(!SSvoicechat || !SSvoicechat.actually_initialized)
+		to_chat(src, span_ooc("voicechat disabled"))
+		return
+	SSvoicechat.join_vc(client, listen_only = TRUE)
+
 /mob/verb/join_with_url()
 	set name = "Join with URL"
 	set category = "ProxChat"
@@ -27,13 +35,14 @@
 			Try <b>join</b> to load with default browser.
 			If the browser fails to open, try <b>"Join with URL"</b> instead.<br>
 			Once the external browser is loaded:<br>
-				1. When prompted, allow mic perms. No mic? You can still join and listen, others just won't hear you.<br>
+				1. Allow microphone permissions to talk, or use <b>Listen without microphone</b> to hear others without a microphone.<br>
 				2. Verify this is working, by looking for a voice indicator over your mob when speaking.<br>
-				3. If you see "Click anywhere on this page to enable audio", click the voicechat page once.<br>
+				3. If playback is blocked, click <b>Enable audio</b> on the voicechat page.<br>
 		</p>
 		<h4>Verbs</h4>
 		<p>
 			Join - uses default web browser<br>
+			Join Without Microphone - opens the web browser directly in listening mode, without requesting microphone access<br>
 			Join with URL - gives you a private link to copy<br>
 			Leave - disconnects you from voicechat, note the website doesnt close<br>
 			Mute - mutes yourself<br>
