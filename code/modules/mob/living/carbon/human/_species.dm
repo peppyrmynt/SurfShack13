@@ -960,6 +960,10 @@ GLOBAL_LIST_EMPTY(features_by_species)
 			target.force_say()
 		log_combat(user, target, "punched")
 
+	// Pizza arms can slip out of their sockets after a landed punch.
+	if(istype(attacking_bodypart, /obj/item/bodypart/arm) && attacking_bodypart.GetComponent(/datum/component/pizza_prosthetic_limb) && prob(50))
+		attacking_bodypart.dismember(silent = FALSE)
+
 	// If our target is staggered and has sustained enough damage, we can apply a randomly determined status effect to inflict when we punch them.
 	// The effects are based on the punching effectiveness of our attacker. Some effects are not reachable by the average human, and require augmentation to reach or being a species with a heavy punch effectiveness.
 	// Or they're just drunk enough.
