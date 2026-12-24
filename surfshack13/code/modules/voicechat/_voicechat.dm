@@ -188,6 +188,8 @@ SUBSYSTEM_DEF(voicechat)
 
 // faster the better
 /datum/controller/subsystem/voicechat/proc/send_locations()
+	if(!actually_initialized)
+		return
 	var/list/packet = list(cmd = "loc")
 
 	for(var/userCode in vc_clients)
