@@ -156,6 +156,7 @@
 	var/initial_item_flags
 	var/initial_interaction_flags
 	var/brute_damage_taken = 0
+	var/step_count = 0
 
 /datum/component/pizza_prosthetic_limb/Initialize(obj/item/pizza)
 	if(!isbodypart(parent) || !istype(pizza, /obj/item/food/pizzaslice))
@@ -179,6 +180,12 @@
 	RegisterSignal(limb.owner, COMSIG_CARBON_LIMB_DAMAGED, PROC_REF(on_limb_damaged))
 	if(limb.body_zone in list(BODY_ZONE_L_LEG, BODY_ZONE_R_LEG))
 		RegisterSignal(limb.owner, COMSIG_MOVE_INTENT_TOGGLED, PROC_REF(on_move_intent_toggled))
+		RegisterSignal(limb.owner, COMSIG_HUMAN_EQUIPPING_ITEM, PROC_REF(on_equip))
+		RegisterSignal(limb.owner, COMSIG_MOVABLE_MOVED, PROC_REF(on_step))
+		if(ishuman(limb.owner))
+			var/mob/living/carbon/human/human_owner = limb.owner
+			if(human_owner.shoes)
+				human_owner.dropItemToGround(human_owner.shoes, force = TRUE)
 		if(limb.owner.move_intent != MOVE_INTENT_WALK)
 			limb.owner.toggle_move_intent()
 	RegisterSignal(pizza_limb, COMSIG_QDELETING, PROC_REF(on_pizza_deleted))
@@ -189,13 +196,40 @@
 	if(limb.owner)
 		UnregisterSignal(limb.owner, COMSIG_CARBON_LIMB_DAMAGED)
 		if(limb.body_zone in list(BODY_ZONE_L_LEG, BODY_ZONE_R_LEG))
-			UnregisterSignal(limb.owner, COMSIG_MOVE_INTENT_TOGGLED)
+			UnregisterSignal(limb.owner, list(COMSIG_MOVE_INTENT_TOGGLED, COMSIG_HUMAN_EQUIPPING_ITEM, COMSIG_MOVABLE_MOVED))
 	UnregisterSignal(limb, COMSIG_BODYPART_REMOVED)
 	if(pizza_limb && !QDELING(pizza_limb))
 		UnregisterSignal(pizza_limb, list(COMSIG_QDELETING, COMSIG_MOVABLE_MOVED))
 		REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
 		pizza_limb.item_flags = initial_item_flags
 		pizza_limb.interaction_flags_item = initial_interaction_flags
+
+/// Shoes cannot be worn over pizza legs.
+/datum/component/pizza_prosthetic_limb/proc/on_equip(mob/living/carbon/human/source, obj/item/equip_target, slot)
+	SIGNAL_HANDLER
+	if(slot == ITEM_SLOT_FEET)
+		return COMPONENT_BLOCK_EQUIP
+
+/// Play the pizza material's footstep sound while walking.
+/datum/component/pizza_prosthetic_limb/proc/on_step(mob/living/carbon/source, atom/oldloc, direction, forced, list/old_locs, momentum_change)
+	SIGNAL_HANDLER
+	if(forced || !momentum_change || SHOULD_DISABLE_FOOTSTEPS(source) || source.moving_diagonally == SECOND_DIAG_STEP)
+		return
+	if(source.move_intent != MOVE_INTENT_WALK || source.body_position == LYING_DOWN || source.buckled || source.throwing)
+		return
+	if(source.movement_type & (VENTCRAWLING | FLYING) || HAS_TRAIT(source, TRAIT_IMMOBILIZED) || CHECK_MOVE_LOOP_FLAGS(source, MOVEMENT_LOOP_OUTSIDE_CONTROL))
+		return
+	var/turf/open/turf = get_turf(source)
+	if(!istype(turf) || !turf.footstep)
+		return
+	// Only one pizza leg plays the sound when both are attached.
+	var/obj/item/bodypart/left_leg = source.get_bodypart(BODY_ZONE_L_LEG)
+	if(left_leg != parent && left_leg?.GetComponent(/datum/component/pizza_prosthetic_limb))
+		return
+	step_count++
+	if(step_count % 2)
+		return
+	playsound(source, 'sound/effects/meatslap.ogg', 50, FALSE, falloff_distance = 1)
 
 /// Pizza legs cannot support running.
 /datum/component/pizza_prosthetic_limb/proc/on_move_intent_toggled(mob/living/source)
@@ -217,7 +251,7 @@
 	SIGNAL_HANDLER
 	UnregisterSignal(old_owner, COMSIG_CARBON_LIMB_DAMAGED)
 	if(source.body_zone in list(BODY_ZONE_L_LEG, BODY_ZONE_R_LEG))
-		UnregisterSignal(old_owner, COMSIG_MOVE_INTENT_TOGGLED)
+		UnregisterSignal(old_owner, list(COMSIG_MOVE_INTENT_TOGGLED, COMSIG_HUMAN_EQUIPPING_ITEM, COMSIG_MOVABLE_MOVED))
 	if(!pizza_limb || QDELING(pizza_limb))
 		return
 	UnregisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED)
