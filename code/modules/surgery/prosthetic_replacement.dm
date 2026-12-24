@@ -164,6 +164,7 @@
 	if(!(limb.body_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM, BODY_ZONE_L_LEG, BODY_ZONE_R_LEG)) || !limb.owner)
 		return COMPONENT_INCOMPATIBLE
 	pizza_limb = pizza
+	limb.name = "[pizza.name] ([limb.name])"
 	initial_item_flags = pizza.item_flags
 	initial_interaction_flags = pizza.interaction_flags_item
 	if(limb.body_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM))
