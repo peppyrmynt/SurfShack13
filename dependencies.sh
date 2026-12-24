@@ -24,6 +24,9 @@ export DREAMLUAU_REPO="tgstation/dreamluau"
 
 #dreamluau git tag
 export DREAMLUAU_VERSION=0.1.2
+# DreamLuaU 0.1.2 pins meowtonin before Rust changed never-type fallback.
+# Keep its compiler separate from rust-g until the dependency is updated.
+export DREAMLUAU_RUST_VERSION=1.85.1
 
 #hypnagogic repo
 export CUTTER_REPO=spacestation13/hypnagogic

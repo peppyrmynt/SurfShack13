@@ -37,19 +37,20 @@ cd "$original_dir"
 # update dreamluau
 if [ ! -d "dreamluau" ]; then
 	echo "Cloning dreamluau..."
-	git clone https://github.com/tgstation/dreamluau
+	git clone "https://github.com/$DREAMLUAU_REPO"
 	cd dreamluau
-	~/.cargo/bin/rustup target add i686-unknown-linux-gnu
 else
-	echo "Fetching dreamlaua..."
+	echo "Fetching dreamluau..."
 	cd dreamluau
 	git fetch
-	~/.cargo/bin/rustup target add i686-unknown-linux-gnu
 fi
 
-echo "Deploying Dreamlaua..."
+echo "Deploying DreamLuaU..."
 git checkout "$DREAMLUAU_VERSION"
-env PKG_CONFIG_ALLOW_CROSS=1 ~/.cargo/bin/cargo build --ignore-rust-version --release --target=i686-unknown-linux-gnu
+# The old meowtonin dependency fails to compile with newer never-type inference.
+# Install a compatible compiler just for DreamLuaU; do not change rust-g's toolchain.
+~/.cargo/bin/rustup toolchain install "$DREAMLUAU_RUST_VERSION" --profile minimal --target i686-unknown-linux-gnu
+env PKG_CONFIG_ALLOW_CROSS=1 ~/.cargo/bin/cargo "+$DREAMLUAU_RUST_VERSION" build --locked --release --target=i686-unknown-linux-gnu
 mv target/i686-unknown-linux-gnu/release/libdreamluau.so "$1/libdreamluau.so"
 cd ..
 
@@ -60,8 +61,8 @@ env TG_BOOTSTRAP_CACHE="$original_dir" TG_BOOTSTRAP_NODE_LINUX=1 CBT_BUILD_MODE=
 
 # voice chat shit
 echo "Building socket lib..."
-cd $1/voicechat/pipes/unix
-make TGS_INSTANCE_ROOT=$TGS_INSTANCE_ROOT BYOND_VERSION=$3
+cd "$1/voicechat/pipes/unix"
+make TGS_INSTANCE_ROOT="$TGS_INSTANCE_ROOT" BYOND_VERSION="$3"
 
 echo "Testing Python voicechat..."
 cd "$1"
