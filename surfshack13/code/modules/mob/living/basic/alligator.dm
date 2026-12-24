@@ -34,6 +34,7 @@
 	)
 	/// Normal diet
 	var/static/list/desired_food = list(
+		/obj/item/food/pizzaslice,
 		/obj/item/food/meat/slab,
 		/obj/item/food/meat/rawcutlet,
 		/obj/item/bodypart/arm,
@@ -45,6 +46,7 @@
 	)
 	/// Apex predator diet
 	var/static/list/desired_food_floppy = list(
+		/obj/item/food/pizzaslice,
 		/obj/item/food/meat/slab,
 		/obj/item/food/meat/rawcutlet,
 		/obj/item/bodypart/arm,
