@@ -1,0 +1,37 @@
+# Install as /etc/turnserver.conf after replacing every placeholder.
+# Bind to the same host as BYOND, using the public interface/address.
+listening-port=3478
+tls-listening-port=5349
+# listening-ip=PUBLIC_OR_PRIVATE_INTERFACE_IP
+# relay-ip=PUBLIC_OR_PRIVATE_INTERFACE_IP
+# If behind NAT, explicitly configure external-ip=PUBLIC_IP/PRIVATE_IP
+realm=turn.example.com
+fingerprint
+use-auth-secret
+static-auth-secret=REPLACE_WITH_RANDOM_SHARED_SECRET_NOT_THIS_PLACEHOLDER
+cert=/etc/coturn/tls/fullchain.pem
+pkey=/etc/coturn/tls/privkey.pem
+no-tlsv1
+no-tlsv1_1
+no-cli
+no-multicast-peers
+# Loopback is denied by default; do NOT set allow-loopback-peers.
+# WebRTC needs UDP relayed media, including when client-to-TURN is TCP/TLS.
+# Disable RFC 6062 TCP peer allocations, not TCP/TLS listeners.
+no-tcp-relay
+no-dtls
+min-port=49152
+max-port=65535
+user-quota=128
+total-quota=1024
+# Protect local services and metadata endpoints from misuse of relay credentials.
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff

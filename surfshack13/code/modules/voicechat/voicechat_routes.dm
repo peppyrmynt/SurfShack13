@@ -23,7 +23,7 @@
 	#ifdef LOG_TRAFFIC
 	message_admins("BYOND: [json]")
 	#endif
-	call_ext(VOICECHAT_LIB_PATH, "byond:SendJSON")(json)
+	return call_ext(VOICECHAT_LIB_PATH, "byond:SendJSON")(json)
 
 
 /datum/controller/subsystem/voicechat/proc/handle_topic(T, addr)
@@ -31,19 +31,32 @@
 	if(addr != "127.0.0.1")
 		return
 
-	var/list/data = json_decode(T)
+	var/list/data
+	try
+		data = json_decode(T)
+	catch
+		return
+	if(!islist(data))
+		return
 	if(data["error"])
 		message_admins(T)
 		return
 
 	#ifdef LOG_TRAFFIC
-	message_admins("NODE: [T]")
+	message_admins("VOICECHAT: [T]")
 	#endif
 
-	if(data["node_started"])
-		on_node_start()
+	if(data["service_started"])
+		on_service_start()
 		return
 
+	if(data["service_stopped"])
+		on_service_stop()
+		return
+
+	if(data["registered"])
+		open_registered_vc(data["registered"], data["sessionId"], data["public_url"])
+		return
 
 	if(data["pong"])
 		world.log << "started: [data["time"]] round trip: [world.timeofday] approx: [world.timeofday -  data["time"]] x 1/10 seconds, data: [data["pong"]]"

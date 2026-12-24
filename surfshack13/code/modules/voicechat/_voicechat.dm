@@ -1,11 +1,13 @@
-#define NODE_SERVER_PATH "voicechat/node/server/main.js"
+#define VOICECHAT_SERVER_PATH "voicechat/server.py"
 SUBSYSTEM_DEF(voicechat)
 	name = "Voice Chat"
 	/// faster tick times means smoother proximity. If machine is lagging, increase.
 	wait = 3 //300 ms
 	flags = SS_KEEP_TIMING|SS_OK_TO_FAIL_INIT
 	init_order = INIT_ORDER_VOICECHAT
-	runlevels = RUNLEVEL_GAME|RUNLEVEL_POSTGAME
+	// lobby too: rejoining after a dropped connection and retrying failed connections wait for
+	// the next location update, which never came before the round started
+	runlevels = RUNLEVEL_LOBBY|RUNLEVELS_DEFAULT
 	//userCodes associated thats been fully confirmed - browser paired and mic perms on
 	var/list/vc_clients = list()
 	//userCode to clientRef
@@ -20,12 +22,22 @@ SUBSYSTEM_DEF(voicechat)
 	var/list/userCode_mob_map = alist()
 	// mob to client map, needed for tracking switched mobs
 	var/list/mob_client_map = alist()
+	/// userCodes that can't be heard (mute, miming) or can't hear (deaf). Updated by signals, see update_speech_flags
+	var/list/cant_speak_users = list()
+	var/list/cant_hear_users = list()
+	/// ckeys of players who turned off hearing the living while dead
+	var/list/ghost_hearing_optout = list()
 	// SS_INIT_NO_NEED still sets initialized to true, so we use this instead
 	var/actually_initialized = FALSE
+	var/service_starting = FALSE
+	var/list/pending_joins = alist()
 
 /datum/controller/subsystem/voicechat/Initialize()
 	. = ..()
 	if(!CONFIG_GET(flag/enable_voicechat))
+		return SS_INIT_NO_NEED
+	if(!fexists("config/voicechat-relay.json"))
+		message_admins("Voicechat requires config/voicechat-relay.json; see voicechat/README.md")
 		return SS_INIT_NO_NEED
 
 	if(!test_library())
@@ -34,17 +46,21 @@ SUBSYSTEM_DEF(voicechat)
 
 	add_rooms(GLOB.rooms_proximity)
 	add_rooms(GLOB.rooms_global, proximity_mode = FALSE)
-	start_node()
+	if(!start_service())
+		return SS_INIT_FAILURE
 
 	RegisterSignal(SSticker, COMSIG_TICKER_ROUND_ENDED, PROC_REF(on_round_end)) //moves everyone to no prox room at round end.
-	actually_initialized = TRUE
 	return SS_INIT_SUCCESS
 
 /datum/controller/subsystem/voicechat/proc/restart()
+	if(!CONFIG_GET(flag/enable_voicechat))
+		return
 	send_ooc_announcement("Voicechat restarting in a few seconds, please reconnect with join")
 	disconnect_all_clients()
-	stop_node()
-	spawn(4 SECONDS) start_node()
+	stop_service()
+	actually_initialized = FALSE
+	spawn(4 SECONDS)
+		start_service()
 
 /datum/controller/subsystem/voicechat/proc/on_ice_failed(userCode)
 	// if(!userCode)
@@ -54,62 +70,65 @@ SUBSYSTEM_DEF(voicechat)
 	return
 
 
-/datum/controller/subsystem/voicechat/proc/start_node()
+/datum/controller/subsystem/voicechat/proc/start_service()
 	var/byond_port = world.port
-	var/node_port = CONFIG_GET(number/port_voicechat)
+	var/voice_port = CONFIG_GET(number/port_voicechat)
 	var/pid = UNLINT(world.process)
-	if(!byond_port || !node_port || !pid)
-		message_admins("missing variable {byond_port:[byond_port], node_port:[node_port], pid:[pid]}")
+	if(!byond_port || !voice_port || !pid)
+		message_admins("missing variable {byond_port:[byond_port], voice_port:[voice_port], pid:[pid]}")
 		return FALSE
-	var/cmd = "node [NODE_SERVER_PATH] --node-port=[node_port] --byond-port=[byond_port] --byond-pid=[pid] &"
+	if(service_starting || !fexists("config/voicechat-relay.json") || world.system_type == MS_WINDOWS)
+		return FALSE
+	service_starting = TRUE
+	var/cmd = "python3 [VOICECHAT_SERVER_PATH] --port=[voice_port] --byond-port=[byond_port] --byond-pid=[pid] >> voicechat.log 2>&1 &"
 	var/exit_code = shell(cmd)
 	if(exit_code != 0)
-		message_admins("launching node failed {exit_code: [exit_code || "null"], cmd: [cmd || "null"]}")
+		service_starting = FALSE
+		message_admins("launching voicechat failed {exit_code: [exit_code || "null"], cmd: [cmd || "null"]}")
 		return FALSE
-	else
-		return TRUE
+	spawn(10 SECONDS)
+		if(service_starting)
+			service_starting = FALSE
+			message_admins("Voicechat did not become ready; see voicechat.log")
+	return TRUE
 
 
 /datum/controller/subsystem/voicechat/Shutdown()
-	if(actually_initialized)
+	if(actually_initialized || service_starting)
 		disconnect_all_clients()
-		stop_node()
+		stop_service()
 		send_ooc_announcement("voicechat stopped")
+		// so the join verbs say it's off, instead of handing out links to a dead server
+		actually_initialized = FALSE
 	. = ..()
 
 /datum/controller/subsystem/voicechat/proc/disconnect_all_clients()
-	for(var/userCode in vc_clients)
+	for(var/userCode in userCode_client_map.Copy())
 		disconnect(userCode, from_byond = TRUE)
 
 
-/datum/controller/subsystem/voicechat/proc/stop_node()
-	send_json(alist(cmd= "stop_node"))
-	spawn(3 SECONDS) ensure_node_stopped()
-
-/datum/controller/subsystem/voicechat/proc/ensure_node_stopped()
-	var/pid = file2text("node.pid")
-	if(!pid)
-		return TRUE
-
-	message_admins("node failed to shutdown when asked, trying forcefully...")
-
-	var/cmd = "kill [pid]"
-	if(world.system_type == MS_WINDOWS)
-		cmd = "taskkill /F /PID [pid]"
-	var/exit_code = shell(cmd)
-
-	if(exit_code != 0)
-		message_admins("killing node failed {exit_code: [exit_code || "null"], cmd: [cmd || "null"]}")
-	else
-		message_admins("node shutdown forcefully")
-		fdel("node.pid")
+/datum/controller/subsystem/voicechat/proc/stop_service()
+	service_starting = FALSE
+	actually_initialized = FALSE
+	send_json(alist(cmd = "stop_voicechat"))
 
 
 /datum/controller/subsystem/voicechat/fire()
+	if(!actually_initialized)
+		return
 	send_locations()
 
-/datum/controller/subsystem/voicechat/proc/on_node_start()
-	return
+/datum/controller/subsystem/voicechat/proc/on_service_start()
+	if(service_starting)
+		service_starting = FALSE
+		actually_initialized = TRUE
+	else
+		stop_service()
+
+/datum/controller/subsystem/voicechat/proc/on_service_stop()
+	actually_initialized = FALSE
+	for(var/userCode in userCode_client_map.Copy())
+		disconnect(userCode)
 
 /datum/controller/subsystem/voicechat/proc/add_rooms(list/rooms, proximity_mode = TRUE)
 	if(!islist(rooms))
@@ -170,7 +189,6 @@ SUBSYSTEM_DEF(voicechat)
 // faster the better
 /datum/controller/subsystem/voicechat/proc/send_locations()
 	var/list/packet = list(cmd = "loc")
-	var/locs_sent = 0
 
 	for(var/userCode in vc_clients)
 		var/client/C = userCode_client_map[userCode]
@@ -184,25 +202,37 @@ SUBSYSTEM_DEF(voicechat)
 			continue
 		if(room_has_proximity[room])
 			var/turf/T = get_turf(M)
+			if(!T) // nullspace, a runtime here would stop location updates for everyone
+				continue
 			var/localroom = "[T.z]_[room]"
 			if(!packet[localroom])
 				packet[localroom] = list()
 			packet[localroom][userCode] = list(T.x, T.y)
+			// ghosts also listen in on living players near them, one way only
+			if(room == ROOM_GHOST && !(C.ckey in ghost_hearing_optout))
+				if(!packet["listeners"])
+					packet["listeners"] = list()
+				packet["listeners"][userCode] = list(T.x, T.y, T.z)
 		else
 			var/room_noprox = room + "_noprox"
 			if(!packet[room_noprox])
 				packet[room_noprox] = list()
 			packet[room_noprox][userCode] = list(1, 1)
 
-		locs_sent ++
 
-	if(!locs_sent) //dont send empty packets
-		return
-	send_json(packet)
+	// still send when nobody is in a room, so the signaling service can tell clients they lost their peers
+	// the signaling service decides per pair who hears who from these
+	if(length(cant_speak_users))
+		packet["cant_speak"] = cant_speak_users.Copy()
+	if(length(cant_hear_users))
+		packet["cant_hear"] = cant_hear_users.Copy()
+	if(!send_json(packet))
+		on_service_stop()
+		message_admins("Voicechat connection lost. See voicechat.log and restart the service.")
 
 
 /datum/controller/subsystem/voicechat/proc/on_round_end()
 	for(var/userCode in vc_clients)
 		move_userCode_to_room(userCode, ROOM_GLOBAL_LOBBY)
 
-#undef NODE_SERVER_PATH
+#undef VOICECHAT_SERVER_PATH

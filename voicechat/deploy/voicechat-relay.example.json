@@ -1,0 +1,10 @@
+{
+  "public_url": "https://voice.example.com",
+  "secret": "REPLACE_WITH_RANDOM_SHARED_SECRET_NOT_THIS_PLACEHOLDER",
+  "stun_urls": ["stun:turn.example.com:3478"],
+  "turn_urls": [
+    "turn:turn.example.com:3478?transport=udp",
+    "turn:turn.example.com:3478?transport=tcp",
+    "turns:turn.example.com:5349?transport=tcp"
+  ]
+}

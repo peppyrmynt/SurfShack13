@@ -63,6 +63,6 @@ echo "Building socket lib..."
 cd $1/voicechat/pipes/unix
 make TGS_INSTANCE_ROOT=$TGS_INSTANCE_ROOT BYOND_VERSION=$3
 
-echo "installing node dependencies.."
-cd $1/voicechat/node
-npm install
+echo "Testing Python voicechat..."
+cd "$1"
+python3 -m unittest discover -s voicechat/tests -v

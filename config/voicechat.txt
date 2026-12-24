@@ -1,5 +1,5 @@
-##uncomment to enable voicechat
-enable_voicechat
+## Enable after configuring config/voicechat-relay.json and the local coturn/HTTPS services.
+#enable_voicechat
 
-##what port to use for node connections. ensure this port is open.
+## Loopback signaling port; do not expose this port publicly.
 port_voicechat 3000
