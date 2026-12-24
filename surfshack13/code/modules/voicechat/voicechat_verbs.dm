@@ -38,7 +38,7 @@
 			Leave - disconnects you from voicechat, note the website doesnt close<br>
 			Mute - mutes yourself<br>
 			Deafen - deafens yourself<br>
-			Toggle Hearing The Living - while dead, hear living players near you (on by default). They never hear you.<br>
+			Toggle Hearing The Living - while dead, opt into hearing nearby players in all voice channels when an admin enables this feature. You cannot speak into other channels.<br>
 			Note: for security, <b>mute and deafen are one way, use the web browser to unmute</b>
 		</p>
 		<h4>Trouble shooting tips</h4>
@@ -74,10 +74,14 @@
 	var/list/optout = SSvoicechat.ghost_hearing_optout
 	if(client.ckey in optout)
 		optout -= client.ckey
-		to_chat(src, span_ooc("While dead you will now hear living players near you. They can't hear you."))
+		if(SSvoicechat.ghost_all_channel_hearing)
+			to_chat(src, span_ooc("While dead you will now hear nearby players in all voice channels. You cannot speak into other channels."))
+		else
+			to_chat(src, span_ooc("You are opted into hearing nearby players when an admin enables ghost all-channel hearing."))
 	else
 		optout += client.ckey
-		to_chat(src, span_ooc("While dead you will now only hear other ghosts."))
+		to_chat(src, span_ooc("While dead you will now only hear your regular ghost voice room."))
+	SSvoicechat.send_locations()
 
 /mob/verb/mute_self()
 	set name = "Mute"
@@ -118,3 +122,14 @@ ADMIN_VERB(restart_voicechat, R_ADMIN, "Restart Voicechat", "Disconnects voicech
 ADMIN_VERB(stop_voicechat, R_ADMIN, "Stop Voicechat", "disconnects voicechat clients and stops voicechat", "ProxChat.Admin")
 	if(SSvoicechat)
 		SSvoicechat.Shutdown()
+
+ADMIN_VERB(toggle_ghost_all_channel_voicechat, R_ADMIN, "Toggle Ghost All-Channel Hearing", "Allows ghosts to hear nearby players in all voice chat rooms, within normal proximity range on the same Z-level.", "ProxChat.Admin")
+	if(!SSvoicechat)
+		return
+	SSvoicechat.ghost_all_channel_hearing = !SSvoicechat.ghost_all_channel_hearing
+	var/enabled = SSvoicechat.ghost_all_channel_hearing
+	var/state = enabled ? "enabled" : "disabled"
+	log_admin("[key_name(user)] [state] nearby ghost all-channel voice hearing.")
+	message_admins("[key_name_admin(user)] [state] nearby ghost all-channel voice hearing.")
+	// Refresh all existing peers immediately; nobody has to rejoin to apply the toggle.
+	SSvoicechat.send_locations()

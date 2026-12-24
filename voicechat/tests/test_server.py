@@ -63,6 +63,47 @@ class ProtocolTests(unittest.TestCase):
         self.assertNotIn(C, graph[A]["peers"])
         self.assertEqual(build_graph({"cmd": "loc"}, {A, B})[A], {"none": 1})
 
+    def test_admin_ghost_all_channels_are_proximity_only(self):
+        # Ghost at (10,10,1): different voice rooms, global rooms, distance
+        # boundary, different Z, absent physical position and muted speaker.
+        codes = {G, A, B, C, "eeee", "ffff", "1111", "2222", "3333", "4444"}
+        packet = {
+            "cmd": "loc",
+            "1_room_ghost": {G: [10, 10], "4444": [11, 10]},
+            "1_room_common": {A: [17, 17], B: [18, 10]},
+            "1_room_drone": {C: [12, 10], "3333": [11, 10]},
+            "2_room_common": {"eeee": [10, 10]},
+            "lobby_noprox": {"ffff": [1, 1], "1111": [1, 1], "2222": [1, 1]},
+            "listeners": {G: [10, 10, 1]},
+            "channel_positions": {G: [10, 10, 1], "4444": [11, 10, 1],
+                                  A: [17, 17, 1], B: [18, 10, 1], C: [12, 10, 1],
+                                  "eeee": [10, 10, 2], "ffff": [10, 12, 1],
+                                  "1111": [10, 12, 2], "3333": [11, 10, 1]},
+            "cant_speak": ["3333"],
+        }
+        graph = build_graph(packet, codes)
+        self.assertEqual(graph[G]["peers"], {"4444": 1, A: 9.9, C: 2, "ffff": 2})
+        for speaker in (A, C, "ffff"):
+            self.assertEqual(graph[G]["modes"][speaker], "listen")
+            self.assertEqual(graph[speaker]["modes"][G], "talk")
+        self.assertNotIn(G, graph["4444"]["modes"])  # ordinary nearby ghost chat remains two-way
+        # Turning off the toggle or opting out removes the new edges but not ghost-room peers.
+        disabled = {k: v for k, v in packet.items() if k not in {"listeners", "channel_positions"}}
+        graph = build_graph(disabled, codes)
+        self.assertEqual(graph[G]["peers"], {"4444": 1})
+        self.assertNotIn(G, graph[A].get("peers", {}))
+        # An active listener who revives / switches out of the ghost room cannot retain access.
+        packet["1_room_ghost"] = {"4444": [11, 10]}
+        packet["1_room_common"][G] = [10, 10]
+        revived = build_graph(packet, codes)
+        self.assertNotIn("ffff", revived[G].get("peers", {}))
+
+    def test_admin_ghost_listener_respects_deafness(self):
+        packet = {"1_room_ghost": {G: [1, 1]}, "1_room_common": {A: [1, 2]},
+                  "listeners": {G: [1, 1, 1]}, "channel_positions": {A: [1, 2, 1]},
+                  "cant_hear": [G]}
+        self.assertEqual(build_graph(packet, {G, A})[G], {"none": 1})
+
     def test_lobby_and_z_level_separation(self):
         graph = build_graph({"lobby_noprox": {A: [0, 0], B: [999, 999]},
                              "2_room_living": {C: [1, 1]}}, {A, B, C})
@@ -128,6 +169,20 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
         await bad.close()
         await a2.close()
         await b.close()
+
+    async def test_admin_ghost_toggle_refreshes_connected_clients(self):
+        ghost, living = await self.connect(await self.register(G)), await self.connect(await self.register(A))
+        base = {"cmd": "loc", "1_room_ghost": {G: [5, 5]}, "1_room_drone": {A: [6, 5]}}
+        await self.service.game_command(base)
+        await self.service.game_command({**base, "listeners": {G: [5, 5, 1]},
+                                        "channel_positions": {A: [6, 5, 1], G: [5, 5, 1]}})
+        self.assertEqual((await self.read_event(ghost, "loc"))["modes"], {A: "listen"})
+        self.assertEqual((await self.read_event(living, "loc"))["modes"], {G: "talk"})
+        await self.service.game_command(base)
+        self.assertEqual(await self.read_event(ghost, "loc"), {"none": 1})
+        self.assertEqual(await self.read_event(living, "loc"), {"none": 1})
+        await ghost.close()
+        await living.close()
 
     async def test_reject_out_of_graph_and_malformed_messages(self):
         a, b = await self.connect(await self.register(A)), await self.connect(await self.register(B))

@@ -27,6 +27,8 @@ SUBSYSTEM_DEF(voicechat)
 	var/list/cant_hear_users = list()
 	/// ckeys of players who turned off hearing the living while dead
 	var/list/ghost_hearing_optout = list()
+	/// Admin-controlled nearby cross-channel listening for dead players. Off by default.
+	var/ghost_all_channel_hearing = FALSE
 	// SS_INIT_NO_NEED still sets initialized to true, so we use this instead
 	var/actually_initialized = FALSE
 	var/service_starting = FALSE
@@ -202,16 +204,24 @@ SUBSYSTEM_DEF(voicechat)
 		var/mob/M = C.mob
 		if(!M)
 			continue
+		var/turf/T
+		if(ghost_all_channel_hearing || room_has_proximity[room])
+			T = get_turf(M)
+		// Even non-proximity rooms need real positions for the ghost listening radius.
+		if(ghost_all_channel_hearing && T)
+			if(!packet["channel_positions"])
+				packet["channel_positions"] = list()
+			packet["channel_positions"][userCode] = list(T.x, T.y, T.z)
 		if(room_has_proximity[room])
-			var/turf/T = get_turf(M)
 			if(!T) // nullspace, a runtime here would stop location updates for everyone
 				continue
 			var/localroom = "[T.z]_[room]"
 			if(!packet[localroom])
 				packet[localroom] = list()
 			packet[localroom][userCode] = list(T.x, T.y)
-			// ghosts also listen in on living players near them, one way only
-			if(room == ROOM_GHOST && !(C.ckey in ghost_hearing_optout))
+			// The admin toggle grants nearby cross-channel listening only to dead players.
+			// Living brains can also use ROOM_GHOST, so check their actual life state.
+			if(ghost_all_channel_hearing && room == ROOM_GHOST && M.stat == DEAD && !isnewplayer(M) && !(C.ckey in ghost_hearing_optout))
 				if(!packet["listeners"])
 					packet["listeners"] = list()
 				packet["listeners"][userCode] = list(T.x, T.y, T.z)

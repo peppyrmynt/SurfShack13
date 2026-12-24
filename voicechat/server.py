@@ -98,7 +98,7 @@ def build_graph(packet, active):
                    if code in active and isinstance(pos, list) and len(pos) >= 2
                    and all(isinstance(v, (int, float)) and math.isfinite(v) for v in pos[:2])}
              for key, room in packet.items()
-             if key not in {"cmd", "listeners", "cant_speak", "cant_hear"} and isinstance(room, dict)}
+             if key not in {"cmd", "listeners", "channel_positions", "cant_speak", "cant_hear"} and isinstance(room, dict)}
 
     def distance(a, b):
         dx, dy = abs(a[0] - b[0]), abs(a[1] - b[1])
@@ -122,17 +122,37 @@ def build_graph(packet, active):
                 dist = 0 if room_name.endswith("_noprox") else distance(room[a], room[b])
                 connect(a, b, dist, heard(a, b), heard(b, a))
 
+    # BYOND supplies real positions for all room members when admin-enabled ghost
+    # cross-channel hearing is active. Even global (non-proximity) rooms are heard
+    # only at their player's physical position, never from another Z-level.
     listeners = packet.get("listeners") or {}
-    if isinstance(listeners, dict):
+    channel_positions = packet.get("channel_positions") or {}
+    ghost_members = {code for name, room in rooms.items() if name.endswith("_room_ghost") for code in room}
+
+    def valid_position(pos):
+        return (isinstance(pos, list) and len(pos) == 3
+                and all(isinstance(v, (int, float)) and math.isfinite(v) for v in pos))
+
+    if isinstance(listeners, dict) and isinstance(channel_positions, dict):
         for ghost, pos in listeners.items():
-            if ghost not in active or not isinstance(pos, list) or len(pos) != 3 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in pos):
+            if ghost not in ghost_members or not valid_position(pos):
                 continue
             for room_name, room in rooms.items():
-                if not room_name.startswith(f"{pos[2]}_") or room_name.endswith(("_noprox", "_room_ghost")):
-                    continue
-                for living, other in room.items():
-                    if living != ghost and living not in peers[ghost]:
-                        connect(ghost, living, distance(pos, other), False, heard(living, ghost))
+                for speaker, other in room.items():
+                    if speaker == ghost or speaker in peers[ghost] or not heard(speaker, ghost):
+                        continue
+                    physical = channel_positions.get(speaker)
+                    if valid_position(physical):
+                        if physical[2] != pos[2]:
+                            continue
+                        dist = distance(pos, physical)
+                    elif not room_name.endswith("_noprox") and room_name.startswith(f"{pos[2]}_"):
+                        # Backwards-compatible with older location packets for proximity rooms.
+                        dist = distance(pos, other)
+                    else:
+                        continue
+                    # Never add a new speaking route out of the ghost's room.
+                    connect(ghost, speaker, dist, False, True)
     return {code: {"peers": peers[code], "own": code, "modes": modes[code]} if peers[code] else {"none": 1}
             for code in active}
 
