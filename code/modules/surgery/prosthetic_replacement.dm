@@ -177,19 +177,28 @@
 	limb.owner.update_body_parts()
 	RegisterSignal(limb, COMSIG_BODYPART_REMOVED, PROC_REF(on_limb_removed))
 	RegisterSignal(limb.owner, COMSIG_CARBON_LIMB_DAMAGED, PROC_REF(on_limb_damaged))
+	RegisterSignal(limb.owner, COMSIG_MOVE_INTENT_TOGGLED, PROC_REF(on_move_intent_toggled))
+	if(limb.owner.move_intent != MOVE_INTENT_WALK)
+		limb.owner.toggle_move_intent()
 	RegisterSignal(pizza_limb, COMSIG_QDELETING, PROC_REF(on_pizza_deleted))
 	RegisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED, PROC_REF(on_pizza_moved))
 
 /datum/component/pizza_prosthetic_limb/UnregisterFromParent()
 	var/obj/item/bodypart/limb = parent
 	if(limb.owner)
-		UnregisterSignal(limb.owner, COMSIG_CARBON_LIMB_DAMAGED)
+		UnregisterSignal(limb.owner, list(COMSIG_CARBON_LIMB_DAMAGED, COMSIG_MOVE_INTENT_TOGGLED))
 	UnregisterSignal(limb, COMSIG_BODYPART_REMOVED)
 	if(pizza_limb && !QDELING(pizza_limb))
 		UnregisterSignal(pizza_limb, list(COMSIG_QDELETING, COMSIG_MOVABLE_MOVED))
 		REMOVE_TRAIT(pizza_limb, TRAIT_NODROP, "pizza prosthetic limb")
 		pizza_limb.item_flags = initial_item_flags
 		pizza_limb.interaction_flags_item = initial_interaction_flags
+
+/// Pizza limbs cannot support running.
+/datum/component/pizza_prosthetic_limb/proc/on_move_intent_toggled(mob/living/source)
+	SIGNAL_HANDLER
+	if(source.move_intent != MOVE_INTENT_WALK)
+		source.toggle_move_intent()
 
 /datum/component/pizza_prosthetic_limb/proc/on_limb_damaged(mob/living/carbon/source, obj/item/bodypart/damaged_limb, brute_damage, burn_damage)
 	SIGNAL_HANDLER
@@ -203,7 +212,7 @@
 
 /datum/component/pizza_prosthetic_limb/proc/on_limb_removed(obj/item/bodypart/source, mob/living/carbon/old_owner)
 	SIGNAL_HANDLER
-	UnregisterSignal(old_owner, COMSIG_CARBON_LIMB_DAMAGED)
+	UnregisterSignal(old_owner, list(COMSIG_CARBON_LIMB_DAMAGED, COMSIG_MOVE_INTENT_TOGGLED))
 	if(!pizza_limb || QDELING(pizza_limb))
 		return
 	UnregisterSignal(pizza_limb, COMSIG_MOVABLE_MOVED)
