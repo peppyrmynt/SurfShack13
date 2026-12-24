@@ -38,7 +38,7 @@
 			Leave - disconnects you from voicechat, note the website doesnt close<br>
 			Mute - mutes yourself<br>
 			Deafen - deafens yourself<br>
-			Toggle Hearing The Living - while dead, opt into hearing nearby players in all voice channels when an admin enables this feature. You cannot speak into other channels.<br>
+			Toggle Hearing The Living - while dead, opt into hearing nearby players in all voice channels within 10 tiles on the same Z-level when an admin enables this feature. You cannot speak into other channels.<br>
 			Note: for security, <b>mute and deafen are one way, use the web browser to unmute</b>
 		</p>
 		<h4>Trouble shooting tips</h4>
@@ -75,7 +75,7 @@
 	if(client.ckey in optout)
 		optout -= client.ckey
 		if(SSvoicechat.ghost_all_channel_hearing)
-			to_chat(src, span_ooc("While dead you will now hear nearby players in all voice channels. You cannot speak into other channels."))
+			to_chat(src, span_ooc("While dead you will now hear nearby players in all voice channels within 10 tiles on the same Z-level. You cannot speak into other channels."))
 		else
 			to_chat(src, span_ooc("You are opted into hearing nearby players when an admin enables ghost all-channel hearing."))
 	else
@@ -123,7 +123,7 @@ ADMIN_VERB(stop_voicechat, R_ADMIN, "Stop Voicechat", "disconnects voicechat cli
 	if(SSvoicechat)
 		SSvoicechat.Shutdown()
 
-ADMIN_VERB(toggle_ghost_all_channel_voicechat, R_ADMIN, "Toggle Ghost All-Channel Hearing", "Allows ghosts to hear nearby players in all voice chat rooms, within normal proximity range on the same Z-level.", "ProxChat.Admin")
+ADMIN_VERB(toggle_ghost_all_channel_voicechat, R_ADMIN, "Toggle Ghost All-Channel Hearing", "Allows ghosts to hear nearby players in all voice chat rooms, within 10 tiles on the same Z-level. Turning this off restores normal voice chat.", "ProxChat.Admin")
 	if(!SSvoicechat)
 		return
 	SSvoicechat.ghost_all_channel_hearing = !SSvoicechat.ghost_all_channel_hearing

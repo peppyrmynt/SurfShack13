@@ -13,6 +13,8 @@ let pendingCandidates = new Map();
 let audioElements = new Map();
 let audioSenders = new Map();
 let distances = new Map();
+// Optional per-listener falloff for the admin-enabled ghost hearing range.
+let peerFalloff = new Map();
 // one-way pairs from the server: 'listen' = I only hear them (I'm a ghost listening to the living),
 // 'talk' = they only hear me, their audio stays silent here
 let peerModes = new Map();
@@ -290,7 +292,7 @@ function updateVolumes() {
         const isMuted = mutedUsers.get(userCode) || peerModes.get(userCode) === 'talk';
         if(!isMuted){
             const dist = distances.get(userCode) || 0;
-            const linearBase = Math.max(0, 1 - dist / 10);
+            const linearBase = Math.max(0, 1 - dist / (peerFalloff.get(userCode) || 10));
             // const baseVolume = Math.pow(linearBase, 2);
             const vol = linearBase * masterVolume
             audio.volume = vol
@@ -593,6 +595,7 @@ function removePeer(userCode) {
     }
     audioSenders.delete(userCode);
     distances.delete(userCode);
+    peerFalloff.delete(userCode);
     pendingCandidates.delete(userCode);
     if (peerConnections.size === 0) toggleRoomStatus(false);
 }
@@ -619,6 +622,7 @@ function setupSocketHandlers() {
         if (data.none === 1) {
             Array.from(peerConnections.keys()).forEach(removePeer);
             peerModes.clear();
+            peerFalloff.clear();
             toggleRoomStatus(false);
         } else {
             const peers = data['peers']
@@ -639,6 +643,7 @@ function setupSocketHandlers() {
             });
 
             distances = new Map(Object.entries(peers));
+            peerFalloff = new Map(Object.entries(data.falloff || {}));
             updateVolumes();
             updateAudioSenders();
             // ghosts listening in don't count, the living shouldn't be able to tell they're there

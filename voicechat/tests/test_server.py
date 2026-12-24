@@ -70,19 +70,21 @@ class ProtocolTests(unittest.TestCase):
         packet = {
             "cmd": "loc",
             "1_room_ghost": {G: [10, 10], "4444": [11, 10]},
-            "1_room_common": {A: [17, 17], B: [18, 10]},
+            "1_room_common": {A: [20, 20], B: [21, 10]},
             "1_room_drone": {C: [12, 10], "3333": [11, 10]},
             "2_room_common": {"eeee": [10, 10]},
             "lobby_noprox": {"ffff": [1, 1], "1111": [1, 1], "2222": [1, 1]},
             "listeners": {G: [10, 10, 1]},
             "channel_positions": {G: [10, 10, 1], "4444": [11, 10, 1],
-                                  A: [17, 17, 1], B: [18, 10, 1], C: [12, 10, 1],
+                                  A: [20, 20, 1], B: [21, 10, 1], C: [12, 10, 1],
                                   "eeee": [10, 10, 2], "ffff": [10, 12, 1],
                                   "1111": [10, 12, 2], "3333": [11, 10, 1]},
             "cant_speak": ["3333"],
         }
         graph = build_graph(packet, codes)
-        self.assertEqual(graph[G]["peers"], {"4444": 1, A: 9.9, C: 2, "ffff": 2})
+        self.assertEqual(graph[G]["peers"], {"4444": 1, A: 14.1, C: 2, "ffff": 2})
+        self.assertEqual(graph[G]["falloff"], {A: 15, C: 15, "ffff": 15})
+        self.assertGreater(1 - graph[G]["peers"][A] / graph[G]["falloff"][A], 0)
         for speaker in (A, C, "ffff"):
             self.assertEqual(graph[G]["modes"][speaker], "listen")
             self.assertEqual(graph[speaker]["modes"][G], "talk")
@@ -91,12 +93,31 @@ class ProtocolTests(unittest.TestCase):
         disabled = {k: v for k, v in packet.items() if k not in {"listeners", "channel_positions"}}
         graph = build_graph(disabled, codes)
         self.assertEqual(graph[G]["peers"], {"4444": 1})
+        self.assertNotIn("falloff", graph[G])
         self.assertNotIn(G, graph[A].get("peers", {}))
         # An active listener who revives / switches out of the ghost room cannot retain access.
         packet["1_room_ghost"] = {"4444": [11, 10]}
         packet["1_room_common"][G] = [10, 10]
         revived = build_graph(packet, codes)
         self.assertNotIn("ffff", revived[G].get("peers", {}))
+
+    def test_admin_ghost_range_does_not_change_normal_voice(self):
+        packet = {"cmd": "loc", "1_room_ghost": {G: [10, 10], "eeee": [18, 10]},
+                  "1_room_common": {A: [20, 10], B: [12, 10], C: [21, 10]},
+                  "listeners": {G: [10, 10, 1], "eeee": [18, 10, 1]},
+                  "channel_positions": {G: [10, 10, 1], "eeee": [18, 10, 1],
+                                        A: [20, 10, 1], B: [12, 10, 1], C: [21, 10, 1]}}
+        active = {A, B, C, G, "eeee"}
+        enabled = build_graph(packet, active)
+        self.assertEqual(enabled[G]["peers"], {A: 10, B: 2})
+        self.assertEqual(enabled[G]["falloff"], {A: 15, B: 15})
+        self.assertNotIn(B, enabled[A]["peers"])  # ordinary 8-tile pairs are out of range
+        self.assertNotIn("falloff", enabled[A])
+        disabled = build_graph({k: v for k, v in packet.items()
+                                if k not in {"listeners", "channel_positions"}}, active)
+        self.assertEqual(disabled[G], {"none": 1})
+        self.assertEqual(disabled[A]["peers"], {C: 1})
+        self.assertNotIn("falloff", disabled[A])
 
     def test_admin_ghost_listener_respects_deafness(self):
         packet = {"1_room_ghost": {G: [1, 1]}, "1_room_common": {A: [1, 2]},
@@ -172,11 +193,14 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_admin_ghost_toggle_refreshes_connected_clients(self):
         ghost, living = await self.connect(await self.register(G)), await self.connect(await self.register(A))
-        base = {"cmd": "loc", "1_room_ghost": {G: [5, 5]}, "1_room_drone": {A: [6, 5]}}
+        base = {"cmd": "loc", "1_room_ghost": {G: [5, 5]}, "1_room_drone": {A: [15, 5]}}
         await self.service.game_command(base)
         await self.service.game_command({**base, "listeners": {G: [5, 5, 1]},
-                                        "channel_positions": {A: [6, 5, 1], G: [5, 5, 1]}})
-        self.assertEqual((await self.read_event(ghost, "loc"))["modes"], {A: "listen"})
+                                        "channel_positions": {A: [15, 5, 1], G: [5, 5, 1]}})
+        enabled = await self.read_event(ghost, "loc")
+        self.assertEqual(enabled["modes"], {A: "listen"})
+        self.assertEqual(enabled["peers"], {A: 10})
+        self.assertEqual(enabled["falloff"], {A: 15})
         self.assertEqual((await self.read_event(living, "loc"))["modes"], {G: "talk"})
         await self.service.game_command(base)
         self.assertEqual(await self.read_event(ghost, "loc"), {"none": 1})

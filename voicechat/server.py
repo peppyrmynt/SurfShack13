@@ -32,7 +32,11 @@ MAX_GAME_PACKET = 256 * 1024
 MAX_MESSAGE = 64 * 1024
 PENDING_TTL = 120
 TURN_TTL = 12 * 3600
-HEARING_RANGE = 8
+HEARING_RANGE = 7
+ADMIN_GHOST_HEARING_RANGE = 10
+# A square radius of 10 has a diagonal distance of about 14.14.
+# Keep the outermost tiles audible without changing ordinary volume falloff.
+ADMIN_GHOST_FALLOFF = 15
 CODE = re.compile(r"[a-f0-9]{4,32}\Z")
 LOG = logging.getLogger("voicechat")
 
@@ -92,6 +96,7 @@ def build_graph(packet, active):
     """Return distances and one-way modes for connected users only."""
     peers = {code: {} for code in active}
     modes = {code: {} for code in active}
+    falloff = {code: {} for code in active}
     cant_speak = set(packet.get("cant_speak") or [])
     cant_hear = set(packet.get("cant_hear") or [])
     rooms = {key: {code: pos for code, pos in room.items()
@@ -100,9 +105,9 @@ def build_graph(packet, active):
              for key, room in packet.items()
              if key not in {"cmd", "listeners", "channel_positions", "cant_speak", "cant_hear"} and isinstance(room, dict)}
 
-    def distance(a, b):
+    def distance(a, b, max_tiles=HEARING_RANGE):
         dx, dy = abs(a[0] - b[0]), abs(a[1] - b[1])
-        return round(math.hypot(dx, dy), 1) if dx < HEARING_RANGE and dy < HEARING_RANGE else None
+        return round(math.hypot(dx, dy), 1) if dx <= max_tiles and dy <= max_tiles else None
 
     def heard(speaker, listener):
         return speaker not in cant_speak and listener not in cant_hear
@@ -138,6 +143,9 @@ def build_graph(packet, active):
             if ghost not in ghost_members or not valid_position(pos):
                 continue
             for room_name, room in rooms.items():
+                # Keep ordinary same-room voice (including ghost chat) unchanged.
+                if ghost in room:
+                    continue
                 for speaker, other in room.items():
                     if speaker == ghost or speaker in peers[ghost] or not heard(speaker, ghost):
                         continue
@@ -145,15 +153,18 @@ def build_graph(packet, active):
                     if valid_position(physical):
                         if physical[2] != pos[2]:
                             continue
-                        dist = distance(pos, physical)
+                        dist = distance(pos, physical, ADMIN_GHOST_HEARING_RANGE)
                     elif not room_name.endswith("_noprox") and room_name.startswith(f"{pos[2]}_"):
                         # Backwards-compatible with older location packets for proximity rooms.
-                        dist = distance(pos, other)
+                        dist = distance(pos, other, ADMIN_GHOST_HEARING_RANGE)
                     else:
                         continue
                     # Never add a new speaking route out of the ghost's room.
-                    connect(ghost, speaker, dist, False, True)
-    return {code: {"peers": peers[code], "own": code, "modes": modes[code]} if peers[code] else {"none": 1}
+                    if dist is not None:
+                        connect(ghost, speaker, dist, False, True)
+                        falloff[ghost][speaker] = ADMIN_GHOST_FALLOFF
+    return {code: {"peers": peers[code], "own": code, "modes": modes[code],
+                   **({"falloff": falloff[code]} if falloff[code] else {})} if peers[code] else {"none": 1}
             for code in active}
 
 
