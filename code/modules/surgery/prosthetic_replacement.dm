@@ -224,3 +224,41 @@
 	if(expected_location == new_loc)
 		return
 	qdel(limb)
+
+
+/// Pizza slices can be pushed into an empty socket just like peg limbs.
+/obj/item/food/pizzaslice/attack(mob/living/target, mob/living/user, params)
+	if(!ishuman(target))
+		return ..()
+	var/mob/living/carbon/human/human_target = target
+	var/target_zone = check_zone(user.zone_selected)
+	if(!(target_zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM, BODY_ZONE_L_LEG, BODY_ZONE_R_LEG)))
+		return ..()
+	if(human_target.get_bodypart(target_zone))
+		return ..()
+	var/obj/item/bodypart/pizza_limb = human_target.newBodyPart(target_zone, FALSE, FALSE)
+	if(!pizza_limb)
+		return
+	if(!pizza_limb.can_attach_limb(human_target))
+		to_chat(user, span_warning("[human_target] rejects [src]."))
+		qdel(pizza_limb)
+		return
+	if(!user.temporarilyRemoveItemFromInventory(src))
+		qdel(pizza_limb)
+		return
+	if(!pizza_limb.try_attach_limb(human_target))
+		to_chat(user, span_warning("[human_target] rejects [src]."))
+		forceMove(human_target.drop_location())
+		qdel(pizza_limb)
+		return
+	pizza_limb.bodypart_flags |= BODYPART_PSEUDOPART | BODYPART_IMPLANTED
+	if(target_zone == BODY_ZONE_L_LEG || target_zone == BODY_ZONE_R_LEG)
+		forceMove(pizza_limb)
+	pizza_limb.AddComponent(/datum/component/pizza_prosthetic_limb, src)
+	if(target_zone == BODY_ZONE_L_ARM || target_zone == BODY_ZONE_R_ARM)
+		target_zone == BODY_ZONE_R_ARM ? human_target.put_in_r_hand(src) : human_target.put_in_l_hand(src)
+	if(human_target == user)
+		user.visible_message(span_warning("[user] jams [src] into [user.p_their()] empty socket!"), span_notice("You push [src] into your empty socket."))
+	else
+		human_target.visible_message(span_warning("[user] jams [src] into [human_target]'s empty socket!"), span_notice("[user] pushes [src] into your empty socket."))
+	return
