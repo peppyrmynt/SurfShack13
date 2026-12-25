@@ -73,6 +73,7 @@ type Data = {
   balance: number;
   balance_cap: number;
   per_click: number;
+  critical_chance: number;
   gaming_level: string;
   gaming_bonus: number;
   pwr_game_bonus: number;
@@ -746,6 +747,7 @@ export function NtosChappyPuncher() {
     balance,
     balance_cap,
     per_click,
+    critical_chance,
     gaming_level,
     gaming_bonus,
     pwr_game_bonus,
@@ -896,6 +898,11 @@ export function NtosChappyPuncher() {
                 ? 'Manual punch limit reached'
                 : 'Manual controls disabled'}
           </Button>
+          {!!can_punch && (
+            <Box color="average" fontSize="11px" mt={1}>
+              Critical punches: {critical_chance}% chance for double points.
+            </Box>
+          )}
           <Box color="label" mt={1}>
             Manual punches this shift:{' '}
             {format(manual_click_limit - manual_clicks_remaining)}/

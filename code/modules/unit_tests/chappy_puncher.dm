@@ -30,7 +30,7 @@
 	TEST_ASSERT(!chappy_puncher_valid_ckey("test'; DROP TABLE player;--"), "Reject SQL metacharacters in account identifiers")
 	TEST_ASSERT(!chappy_puncher_valid_ckey(list("testaccount")), "Reject malformed identities")
 
-	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile/test_critical)
 	TEST_ASSERT(profile.loaded, "New save should be playable")
 	TEST_ASSERT_EQUAL(profile.balance, 0, "Fresh profile has no punches")
 	TEST_ASSERT_EQUAL(profile.click_value(), 1, "Fresh profile earns one punch per click")
@@ -379,7 +379,7 @@
 	return coins
 
 /datum/unit_test/chappy_puncher_overclock/Run()
-	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile/test_critical)
 	profile.levels["loader"] = 2
 	profile.overclock_charge = 99
 	TEST_ASSERT(!profile.activate_overclock(), "Overclock needs 100 accepted punches")
@@ -584,7 +584,7 @@
 	TEST_ASSERT(!profile.dirty, "Capped production must not schedule a write")
 
 /datum/unit_test/chappy_puncher_pwr_game/Run()
-	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile/test_critical)
 	var/mob/living/carbon/human/player = allocate(/mob/living/carbon/human/consistent)
 	var/obj/item/organ/stomach/belly = player.get_organ_slot(ORGAN_SLOT_STOMACH)
 	TEST_ASSERT_NOTNULL(belly, "The test pilot needs a stomach")
@@ -715,3 +715,60 @@
 	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Reload milestone achievements")
 	TEST_ASSERT("ten_prestiges" in reloaded.achievements, "No Life persists under the existing save key")
 	TEST_ASSERT("all_challenges" in reloaded.achievements, "Surf Shack: The Movie persists under the existing save key")
+
+
+/// Deterministic critical outcomes for tests; the actual game always rolls on the server.
+/datum/chappy_puncher_profile/test_critical
+	var/force_critical = FALSE
+	var/critical_rolls = 0
+
+/datum/chappy_puncher_profile/test_critical/roll_critical_punch()
+	critical_rolls++
+	return force_critical
+
+/datum/unit_test/chappy_puncher_critical/Run()
+	var/datum/chappy_puncher_profile/test_critical/profile = allocate(/datum/chappy_puncher_profile/test_critical)
+	TEST_ASSERT(profile.punch_chappy(), "Normal punch accepted")
+	TEST_ASSERT_EQUAL(profile.balance, 1, "Noncritical punch gives base points")
+	TEST_ASSERT_EQUAL(profile.critical_rolls, 1, "Roll once per accepted punch")
+	profile.force_critical = TRUE
+	TEST_ASSERT(!profile.punch_chappy(), "Critical cannot bypass the ten-per-second limit")
+	TEST_ASSERT_EQUAL(profile.critical_rolls, 1, "Rejected punch never rolls")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.punch_chappy(SKILL_LEVEL_LEGENDARY), "Critical punch with Gaming bonus accepted")
+	TEST_ASSERT_EQUAL(profile.balance, 15, "Critical doubles all seven manual points")
+	TEST_ASSERT_EQUAL(profile.run_earned, 15, "Critical points count towards progression")
+	TEST_ASSERT_EQUAL(profile.lifetime_earned, 15, "Critical points count towards lifetime earnings")
+	TEST_ASSERT_EQUAL(profile.run_clicks, 2, "Critical still counts as one click")
+	TEST_ASSERT_EQUAL(profile.lifetime_clicks, 2, "Critical still counts as one lifetime click")
+	TEST_ASSERT_EQUAL(profile.manual_clicks_remaining(), 4998, "Critical uses one manual click")
+	TEST_ASSERT_EQUAL(profile.overclock_charge, 2, "Critical does not double overclock charge")
+
+	profile.levels["loader"] = 1
+	TEST_ASSERT(profile.produce(2), "Automation continues normally")
+	TEST_ASSERT_EQUAL(profile.balance, 17, "Automated punches cannot crit")
+	TEST_ASSERT_EQUAL(profile.critical_rolls, 2, "Automation never rolls for criticals")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.start_hunt(), "Start a Lavaland encounter")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.punch_chappy(), "Critical punch against armor is accepted")
+	TEST_ASSERT_EQUAL(profile.hunt_armor, 7, "Critical still breaks only one armor plate")
+
+	profile.balance = 9999999
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.punch_chappy(), "Critical at the balance limit credits only available room")
+	TEST_ASSERT_EQUAL(profile.balance, 10000000, "Critical cannot overflow the wallet")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(!profile.punch_chappy(), "Full wallet rejects manual input")
+	TEST_ASSERT_EQUAL(profile.critical_rolls, 4, "Full wallet rejects the critical roll")
+
+	COOLDOWN_RESET(profile, hunt_timer)
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.start_challenge("bare_fists"), "Enter a manual challenge")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.punch_chappy(SKILL_LEVEL_LEGENDARY), "Critical is an intrinsic manual mechanic in drills")
+	TEST_ASSERT_EQUAL(profile.balance, 2, "Drill critical doubles base points but ignores Gaming")
+
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Critical earnings survive save and load")
+	TEST_ASSERT_EQUAL(reloaded.balance, 2, "Only credited points are saved, no critical state")

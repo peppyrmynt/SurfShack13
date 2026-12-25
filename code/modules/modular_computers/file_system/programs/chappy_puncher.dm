@@ -6,6 +6,7 @@
 #define CHAPPY_PUNCHER_MAX_STAT 16000000
 #define CHAPPY_PUNCHER_PRESTIGE_TARGET 1000000
 #define CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT 5000
+#define CHAPPY_PUNCHER_CRITICAL_CHANCE 5
 #define CHAPPY_PUNCHER_MAX_RANK 100
 // Legacy migration may combine up to 255 slots of 100 pending prestiges each.
 #define CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES 25500
@@ -93,6 +94,7 @@
 	data["balance"] = profile.balance
 	data["balance_cap"] = CHAPPY_PUNCHER_MAX_BALANCE
 	data["per_click"] = profile.click_value(gaming_level, pwr_bonus)
+	data["critical_chance"] = CHAPPY_PUNCHER_CRITICAL_CHANCE
 	data["pwr_game_bonus"] = pwr_bonus
 	data["gaming_level"] = SSskills.level_names[gaming_level]
 	data["gaming_bonus"] = profile.gaming_bonus(gaming_level)
@@ -528,6 +530,10 @@
 		COOLDOWN_START(src, gaming_signal_cooldown, 5 SECONDS)
 		player.played_game()
 
+/// Only an accepted manual input rolls for a critical, never a production tick.
+/datum/chappy_puncher_profile/proc/roll_critical_punch()
+	return prob(CHAPPY_PUNCHER_CRITICAL_CHANCE)
+
 /// Balance changes and cooldowns are shared among all PDAs used by this account.
 /datum/chappy_puncher_profile/proc/punch_chappy(gaming_level = SKILL_LEVEL_NONE, mob/player = null)
 	if(!loaded || saving || !can_punch() || !COOLDOWN_FINISHED(src, action_cooldown))
@@ -536,6 +542,9 @@
 	if(balance >= CHAPPY_PUNCHER_MAX_BALANCE)
 		return FALSE
 	var/value = click_value(gaming_level, pwr_game_bonus(player))
+	var/critical = roll_critical_punch()
+	if(critical)
+		value *= 2
 	if(account_ckey)
 		SSmodular_computers.chappy_manual_clicks[account_ckey] = (SSmodular_computers.chappy_manual_clicks[account_ckey] ? SSmodular_computers.chappy_manual_clicks[account_ckey] : 0) + 1
 	else
@@ -546,7 +555,12 @@
 		overclock_charge = min(CHAPPY_PUNCHER_OVERCLOCK_CHARGE, overclock_charge + 1)
 		if(hunt_armor && !COOLDOWN_FINISHED(src, hunt_timer))
 			hunt_armor--
-	return gain(value)
+	if(!gain(value))
+		return FALSE
+	// Reuse Intento's gamified harm sound. Keep it quiet and private to the pilot.
+	if(critical && player)
+		player.playsound_local(get_turf(player), 'sound/items/intents/Harm.ogg', 15, FALSE, pressure_affected = FALSE, use_reverb = FALSE)
+	return TRUE
 
 /// Quote only affordable levels, using the same routine for display and transactions.
 /datum/chappy_puncher_profile/proc/upgrade_quote(upgrade_id, quantity, list/bulk_quotes = null)
@@ -1183,6 +1197,7 @@
 #undef CHAPPY_PUNCHER_MAX_STAT
 #undef CHAPPY_PUNCHER_PRESTIGE_TARGET
 #undef CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT
+#undef CHAPPY_PUNCHER_CRITICAL_CHANCE
 #undef CHAPPY_PUNCHER_MAX_RANK
 #undef CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES
 #undef CHAPPY_PUNCHER_MAX_CORES
