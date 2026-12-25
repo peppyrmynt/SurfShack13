@@ -1,0 +1,35 @@
+name: Voicechat Tests
+
+on:
+  pull_request:
+    paths:
+      - 'voicechat/**'
+      - 'surfshack13/code/modules/voicechat/**'
+      - 'code/game/world.dm'
+      - 'tools/tgs_scripts/**'
+      - '.github/workflows/voicechat.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'voicechat/**'
+      - '.github/workflows/voicechat.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  signaling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install signaling test dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-aiohttp
+      - name: Test signaling, private pipe, and BYOND callback protocol
+        run: /usr/bin/python3 -m unittest discover -s voicechat/tests -v
+      - name: Test browser control flow (no microphone and autoplay)
+        run: |
+          node --check voicechat/public/voicechat.js
+          node --test voicechat/tests/test_client.cjs

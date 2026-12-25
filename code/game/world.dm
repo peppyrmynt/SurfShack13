@@ -265,8 +265,13 @@ GLOBAL_PROTECT(tracy_init_reason)
 #endif
 
 /world/Topic(T, addr, master, key)
-	if(addr == "127.0.0.1" && SSvoicechat)
-		SSvoicechat.handle_topic(T , addr)
+	// Only consume the private voicechat callback format; TGS and status topics stay intact.
+	if(addr == "127.0.0.1")
+		// Keep private callbacks out of the general topic log, including during shutdown.
+		var/voice_topic = copytext(T, 1, 2) == "?" ? copytext(T, 2) : T
+		if(findtext(voice_topic, "{\"voicechat\":1,") == 1)
+			SSvoicechat?.handle_topic(voice_topic, addr)
+			return
 
 	TGS_TOPIC //redirect to server tools if necessary
 

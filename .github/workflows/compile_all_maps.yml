@@ -10,7 +10,8 @@ on:
 jobs:
   compile_all_maps:
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    # Compiling every map can take longer than five minutes on hosted runners.
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4

@@ -4,6 +4,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <cstring>
+#include <cerrno>
+#include <sys/time.h>
 
 extern "C" BYOND_EXPORT CByondValue Echo(u4c n, ByondValue v[]) {
     CByondValue ret;
@@ -62,11 +64,24 @@ extern "C" BYOND_EXPORT CByondValue SendJSON(u4c n, ByondValue v[]) {
         return ret;
     }
 
-    ssize_t sent = write(sock, buf, str_len);
+    // A stream write can be partial, and a stopped service must not SIGPIPE DreamDaemon.
+    timeval timeout = {0, 100000};
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    size_t sent = 0;
+    while (sent < str_len) {
+        ssize_t n = send(sock, buf + sent, str_len - sent, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        sent += n;
+    }
     close(sock);
     delete[] buf;
 
-    if (sent == static_cast<ssize_t>(str_len)) {
+    if (sent == str_len) {
         ByondValue_SetNum(&ret, 1.0f);
         return ret;
     } else {

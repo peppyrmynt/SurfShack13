@@ -272,3 +272,9 @@ x64
 Debug
 .vs/
 *.user
+
+# Host-specific voice chat secrets and runtime files
+/config/voicechat-relay.json
+/voicechat.log
+/byond_node.sock
+/byond_node.sock.auth*

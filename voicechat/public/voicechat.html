@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Voice Chat · Surf Shack 13</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="voicechat.js" defer></script>
+</head>
+<body>
+    <main>
+        <header>
+            <div class="brand">Surf Shack 13</div>
+            <h1>Voice chat</h1>
+            <div class="sun" aria-hidden="true"></div>
+            <img id="room_status" src="stopclown.png" alt="" width="88" height="88">
+        </header>
+        <section class="panel" aria-label="Voice controls">
+            <div class="connection-row">
+                <strong id="connection" role="status">Connecting…</strong>
+                <button class="plain" id="dark_mode_toggle" type="button">Light mode</button>
+            </div>
+            <p id="room_summary" hidden></p>
+            <p id="status" role="status" aria-live="polite">Checking your voice link…</p>
+            <noscript>Enable JavaScript in your browser, then choose ProxChat → Join in BYOND.</noscript>
+            <button id="enable_audio" class="primary" hidden>Enable audio</button>
+            <div id="controls" hidden>
+                <div class="mic-row">
+                    <img id="voice_activity_status" src="megaphone.png" alt="" width="36" height="36">
+                    <strong id="mic_state">Microphone off</strong>
+                    <div class="level" aria-hidden="true"><div id="mic_test_visual_indicator"></div></div>
+                </div>
+                <div id="buttons" class="pair">
+                    <button id="mute_toggle" aria-pressed="false">Mute mic</button>
+                    <button id="deafen_toggle" aria-pressed="false">Deafen</button>
+                </div>
+                <button class="primary" id="mic" hidden>Enable microphone</button>
+                <button id="listen_without_mic" hidden>Listen without microphone</button>
+                <div class="volume">
+                    <label for="volume_slider">Voice volume</label>
+                    <output id="volume_value" for="volume_slider">60%</output>
+                    <input type="range" min="0" max="1" value="0.6" step="0.01" id="volume_slider">
+                </div>
+                <div class="pair actions">
+                    <button id="settings_button" aria-expanded="false" aria-controls="settings">Settings</button>
+                    <button class="leave" id="leave">Leave voice</button>
+                </div>
+                <section id="settings" aria-label="Audio settings" hidden>
+                    <label for="audioOutput">Speakers or headphones</label>
+                    <select id="audioOutput"><option value="">System default</option></select>
+                    <p class="hint" id="output_hint" hidden></p>
+                    <label for="audioInput">Microphone</label>
+                    <select id="audioInput"><option value="">System default</option></select>
+                    <div class="slider-label">
+                        <label for="input_slider">Mic gain</label>
+                        <output id="gain_value" for="input_slider">100%</output>
+                    </div>
+                    <input id="input_slider" type="range" min="1" value="50" max="100">
+                    <div class="slider-label">
+                        <label for="sensitivity_slider">Voice threshold</label>
+                        <output id="threshold_value" for="sensitivity_slider">1%</output>
+                    </div>
+                    <input id="sensitivity_slider" type="range" min="0.001" value="0.01" max="0.2"
+                           step="0.001" aria-describedby="threshold_hint">
+                    <p id="threshold_hint" class="hint">Lower it for quiet speech. Raise it to cut background noise.</p>
+                    <div class="mic_test_container">
+                        <button id="test_mic" aria-pressed="false">Test microphone</button>
+                        <p id="test_hint" class="hint">Hear yourself privately with a two-second delay. Other voices pause during the test.</p>
+                    </div>
+                </section>
+            </div>
+            <button class="leave" id="cancel" hidden>Cancel connection</button>
+        </section>
+    </main>
+</body>
+</html>
