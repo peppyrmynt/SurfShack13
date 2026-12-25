@@ -29,7 +29,7 @@ SUBSYSTEM_DEF(modular_computers)
 	///When will the next coupon drop?
 	var/next_discount = 0
 
-	/// Shared Chappy Puncher database profiles, keyed by authenticated account/character slot.
+	/// Shared Chappy Puncher database profiles, keyed by authenticated ckey.
 	var/list/datum/chappy_puncher_profile/chappy_puncher_profiles = list()
 	/// Accepted manual punches per authenticated account this shift.
 	var/list/chappy_manual_clicks = list()

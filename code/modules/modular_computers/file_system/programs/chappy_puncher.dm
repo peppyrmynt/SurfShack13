@@ -7,6 +7,8 @@
 #define CHAPPY_PUNCHER_PRESTIGE_TARGET 1000000
 #define CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT 5000
 #define CHAPPY_PUNCHER_MAX_RANK 100
+// Legacy migration may combine up to 255 slots of 100 pending prestiges each.
+#define CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES 25500
 #define CHAPPY_PUNCHER_MAX_CORES 10000
 
 /datum/computer_file/program/chappy_puncher
@@ -25,30 +27,43 @@
 	var/datum/chappy_puncher_profile/running_profile
 
 /datum/computer_file/program/chappy_puncher/proc/get_profile(mob/user)
-	// Never take the account, slot or ownership from the PDA, ID card or TGUI payload.
+	// Never take the account or ownership from the PDA, ID card or TGUI payload.
 	if(!isliving(user) || user.stat == DEAD || !user.client || !SSticker.IsRoundInProgress() || !computer?.enabled || !recursive_loc_check(computer, user))
 		return
-	var/slot = user.mind?.original_character_slot_index
-	if(!slot || user.mind.original_character_slot_ckey != user.client.ckey)
-		return
-	var/datum/chappy_puncher_profile/profile = SSmodular_computers.get_chappy_puncher_profile(user.client.ckey, slot)
+	var/datum/chappy_puncher_profile/profile = SSmodular_computers.get_chappy_puncher_profile(user.client.ckey)
 	if(profile?.loaded)
 		running_profile = profile
 		profile.running_program = src
 	return profile
 
 /datum/computer_file/program/chappy_puncher/process_tick(seconds_per_tick)
-	// Only the most recently used copy can produce for this account/slot.
+	// Only the most recently used copy can produce for this account.
 	if(!running_profile?.loaded || running_profile.running_program != src || !SSticker.IsRoundInProgress() || !computer?.enabled)
 		return
 	var/client/owner = GLOB.directory[running_profile.account_ckey]
 	var/mob/player = owner?.mob
-	if(!isliving(player) || player.stat == DEAD || player.mind?.original_character_slot_index != running_profile.account_slot || player.mind.original_character_slot_ckey != owner.ckey || !recursive_loc_check(computer, player))
+	if(!isliving(player) || player.stat == DEAD || !recursive_loc_check(computer, player))
 		return
 	if(!COOLDOWN_FINISHED(running_profile, production_cooldown))
 		return
 	COOLDOWN_START(running_profile, production_cooldown, 2 SECONDS)
-	running_profile.produce(seconds_per_tick)
+	running_profile.produce(seconds_per_tick, chappy_puncher_production_multiplier(player))
+
+/// Check actual world location, including containment inside another object in a locker.
+/// Full production only on station and Lavaland z-levels; no production inside closets.
+/proc/chappy_puncher_production_multiplier(atom/movable/player)
+	if(!player || recursive_loc_check(player, /obj/structure/closet))
+		return 0
+	var/turf/player_turf = get_turf(player)
+	if(!player_turf)
+		return 0
+	return chappy_puncher_z_multiplier(player_turf.z)
+
+/proc/chappy_puncher_z_multiplier(z_level)
+	if(!z_level)
+		return 0
+	// ZTRAIT_LAVA_RUINS is the actual Lavaland z-level trait, not a turf area check.
+	return (is_station_level(z_level) || SSmapping.level_trait(z_level, ZTRAIT_LAVA_RUINS)) ? 1 : 0.5
 
 /datum/computer_file/program/chappy_puncher/kill_program(mob/user)
 	if(running_profile?.running_program == src)
@@ -60,25 +75,26 @@
 	var/list/data = list("available" = FALSE)
 	var/datum/chappy_puncher_profile/profile = get_profile(user)
 	if(!profile)
-		data["message"] = "Use a powered PDA in your possession during a round with a saved character slot."
+		data["message"] = "Use a powered PDA in your possession during a round."
 		return data
 	if(!profile.loaded)
 		data["message"] = profile.loading ? "Loading your training profile..." : "Database unavailable or save could not be loaded. Retrying shortly."
 		return data
 
-	var/gaming_level = user.mind.get_skill_level(/datum/skill/gaming)
+	var/gaming_level = user.mind?.get_skill_level(/datum/skill/gaming) || SKILL_LEVEL_NONE
 	data["available"] = TRUE
-	data["slot"] = user.mind.original_character_slot_index
 	data["balance"] = profile.balance
 	data["balance_cap"] = CHAPPY_PUNCHER_MAX_BALANCE
 	data["per_click"] = profile.click_value(gaming_level)
-	data["gaming_level"] = user.mind.get_skill_level_name(/datum/skill/gaming)
+	data["gaming_level"] = SSskills.level_names[gaming_level]
 	data["gaming_bonus"] = profile.gaming_bonus(gaming_level)
 	data["saving"] = profile.saving
 	data["doubloons_per_prestige"] = CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS
 	data["account_doubloons"] = user.client.prefs?.metacoins
 	data["pending_doubloons"] = profile.pending_doubloons()
-	data["per_second"] = profile.passive_rate()
+	var/production_multiplier = chappy_puncher_production_multiplier(user)
+	data["per_second"] = profile.passive_rate() * production_multiplier
+	data["production_multiplier"] = production_multiplier
 	data["upgrades"] = profile.upgrade_data()
 	data["can_punch"] = profile.can_punch()
 	data["manual_clicks_remaining"] = profile.manual_clicks_remaining()
@@ -123,7 +139,7 @@
 		if("button_sound")
 			return TRUE
 		if("punch")
-			if(!profile.punch_chappy(ui.user.mind.get_skill_level(/datum/skill/gaming)))
+			if(!profile.punch_chappy(ui.user.mind?.get_skill_level(/datum/skill/gaming) || SKILL_LEVEL_NONE))
 				return FALSE
 			profile.train_gaming(ui.user)
 			return TRUE
@@ -153,17 +169,17 @@
 			return profile.finish_challenge(FALSE)
 
 /**
- * One server-owned profile for each account + slot. All copies of the app
+ * One server-owned profile for each authenticated account. All copies of the app
  * resolve to this same profile, so multiple PDAs cannot duplicate production.
  */
 /datum/chappy_puncher_profile
 	/// Database identity, assigned only by the authenticated profile lookup.
 	var/account_ckey
-	var/account_slot
 	/// Revision of the last successfully read/written database row.
 	var/db_revision = 0
-	/// Highest prestige rank already paid to the shared account wallet.
-	var/paid_rank = 0
+	/// Count of outstanding prestige rewards, independent of the game rank.
+	/// Migration can combine pending rewards from several old character slots.
+	var/pending_prestiges = 0
 	/// Round which earned the outstanding prestige ranks; null when settled.
 	var/pending_round_id
 	/// Current round prestige count, including during a database outage.
@@ -258,7 +274,7 @@
 	return manual_clicks_remaining() > 0 && challenge_id != "autopilot" && (challenge_id != "limited_taps" || run_clicks < 100)
 
 /// This budget belongs to the authenticated ckey for the entire round, not a PDA,
-/// challenge, character slot, prestige, or login session.
+/// challenge, prestige, or login session.
 /datum/chappy_puncher_profile/proc/manual_clicks_remaining()
 	var/count = account_ckey ? (SSmodular_computers.chappy_manual_clicks[account_ckey] ? SSmodular_computers.chappy_manual_clicks[account_ckey] : 0) : manual_clicks_this_round
 	return max(0, CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT - count)
@@ -324,13 +340,13 @@
 
 /// Only actual powered PDA processing ticks generate automatic punches. No wall clock
 /// or saved timestamps, and no catch-up on login, reconnection or a new round.
-/datum/chappy_puncher_profile/proc/produce(seconds_per_tick)
-	if(!loaded || saving || !isnum(seconds_per_tick) || seconds_per_tick <= 0)
+/datum/chappy_puncher_profile/proc/produce(seconds_per_tick, multiplier = 1)
+	if(!loaded || saving || !isnum(seconds_per_tick) || seconds_per_tick <= 0 || !(multiplier in list(0.5, 1)))
 		return FALSE
 	var/rate = passive_rate()
 	if(!rate)
 		return FALSE
-	var/production = production_remainder + rate * min(seconds_per_tick, 5)
+	var/production = production_remainder + rate * min(seconds_per_tick, 5) * multiplier
 	var/earned = round(production)
 	production_remainder = production - earned
 	return gain(earned)
@@ -442,7 +458,7 @@
 	dirty = TRUE
 
 /datum/chappy_puncher_profile/proc/prestige_reward()
-	if(challenge_id || prestige_rank >= CHAPPY_PUNCHER_MAX_RANK || (account_ckey && (!GLOB.round_id || (pending_round_id && pending_round_id != GLOB.round_id))))
+	if(challenge_id || prestige_rank >= CHAPPY_PUNCHER_MAX_RANK || pending_prestiges >= CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES || (account_ckey && (!GLOB.round_id || (pending_round_id && pending_round_id != GLOB.round_id))))
 		return 0
 	return min(CHAPPY_PUNCHER_MAX_CORES - cores, round(run_earned_millions / prestige_target_millions()))
 
@@ -450,7 +466,7 @@
 	return min(CHAPPY_PUNCHER_MAX_RANK, prestige_rank + 1)
 
 /datum/chappy_puncher_profile/proc/pending_doubloons()
-	return max(0, prestige_rank - paid_rank) * CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS
+	return pending_prestiges * CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS
 
 /datum/chappy_puncher_profile/proc/prestige()
 	if(account_ckey && (!SSdbcore.IsConnected() || SSdbcore.shutting_down))
@@ -463,6 +479,7 @@
 	COOLDOWN_START(src, action_cooldown, 0.2 SECONDS)
 	cores += reward
 	prestige_rank++
+	pending_prestiges++
 	round_prestiges++
 	if(account_ckey)
 		pending_round_id = GLOB.round_id
@@ -660,20 +677,41 @@
 	saved_data["normal_backup"] = normal_backup
 	return json_encode(saved_data)
 
-/// An old local prototype save is read only if no database profile exists.
-/// Once imported, the DB row is authoritative and the old file is never written.
+/// Old pre-SQL prototype files are read only if no account database row exists.
+/// Prefer the highest rank, then highest lifetime production, and never backpay
+/// old prototype ranks. The selected snapshot is stored in the new SQL row.
 /datum/chappy_puncher_profile/proc/import_legacy_profile()
-	var/path = chappy_puncher_save_path(account_ckey, account_slot)
-	if(!path || !fexists(path))
-		return TRUE
-	try
-		var/list/saved_data
-		var/savefile/profile_file = new(path)
-		READ_FILE(profile_file["profile"], saved_data)
-		return load_saved_data(saved_data)
-	catch(var/exception/error)
-		stack_trace("Could not import Chappy Puncher save '[path]': [error]")
+	if(!chappy_puncher_valid_ckey(account_ckey))
 		return FALSE
+	var/directory = "data/player_saves/[account_ckey[1]]/[account_ckey]/"
+	var/list/legacy_files = flist(directory)
+	if(!length(legacy_files))
+		return TRUE
+	var/best_snapshot
+	var/best_rank = -1
+	var/best_lifetime = -1
+	var/found_legacy = FALSE
+	for(var/slot in 1 to 255)
+		var/filename = "crate_tycoon_[slot].sav"
+		if(!(filename in legacy_files))
+			continue
+		var/path = "[directory][filename]"
+		found_legacy = TRUE
+		try
+			var/list/saved_data
+			var/savefile/profile_file = new(path)
+			READ_FILE(profile_file["profile"], saved_data)
+			if(!load_saved_data(saved_data))
+				continue
+			if(prestige_rank > best_rank || (prestige_rank == best_rank && lifetime_earned > best_lifetime))
+				best_snapshot = serialize_profile()
+				best_rank = prestige_rank
+				best_lifetime = lifetime_earned
+		catch(var/exception/error)
+			stack_trace("Could not import Chappy Puncher save '[path]': [error]")
+	if(!isnull(best_snapshot))
+		return load_saved_data(json_decode(best_snapshot))
+	return !found_legacy
 
 /// Load a single row. All SQL values, including JSON, are bound parameters.
 /// The only interpolated identifiers are fixed table names and the server's prefix.
@@ -685,8 +723,8 @@
 		loading = FALSE
 		return FALSE
 	var/datum/db_query/query = SSdbcore.NewQuery(
-		"SELECT profile_data, revision, paid_rank, earned_rank, pending_round_id FROM [format_table_name("chappy_puncher")] WHERE ckey = :ckey AND character_slot = :slot",
-		list("ckey" = account_ckey, "slot" = account_slot),
+		"SELECT profile_data, revision, pending_prestiges, pending_round_id FROM [format_table_name("chappy_puncher")] WHERE ckey = :ckey",
+		list("ckey" = account_ckey),
 	)
 	if(!query || !query.Execute())
 		qdel(query)
@@ -699,8 +737,8 @@
 			return FALSE
 		// Do not award real currency retroactively for prototype savefile ranks.
 		query = SSdbcore.NewQuery(
-			"INSERT INTO [format_table_name("chappy_puncher")] (ckey, character_slot, profile_data, paid_rank, earned_rank) VALUES (:ckey, :slot, :data, :rank, :rank) ON DUPLICATE KEY UPDATE ckey = ckey",
-			list("ckey" = account_ckey, "slot" = account_slot, "data" = serialize_profile(), "rank" = prestige_rank),
+			"INSERT INTO [format_table_name("chappy_puncher")] (ckey, profile_data) VALUES (:ckey, :data) ON DUPLICATE KEY UPDATE ckey = ckey",
+			list("ckey" = account_ckey, "data" = serialize_profile()),
 		)
 		if(!query || !query.Execute())
 			qdel(query)
@@ -712,8 +750,8 @@
 			return FALSE
 		// Re-read even on insert races; never overwrite another server's profile.
 		query = SSdbcore.NewQuery(
-			"SELECT profile_data, revision, paid_rank, earned_rank, pending_round_id FROM [format_table_name("chappy_puncher")] WHERE ckey = :ckey AND character_slot = :slot",
-			list("ckey" = account_ckey, "slot" = account_slot),
+			"SELECT profile_data, revision, pending_prestiges, pending_round_id FROM [format_table_name("chappy_puncher")] WHERE ckey = :ckey",
+			list("ckey" = account_ckey),
 		)
 		if(!query || !query.Execute() || !query.NextRow())
 			qdel(query)
@@ -723,14 +761,13 @@
 	try
 		var/list/saved_data = json_decode(query.item[1])
 		db_revision = text2num("[query.item[2]]")
-		paid_rank = text2num("[query.item[3]]")
-		var/earned_rank = text2num("[query.item[4]]")
-		pending_round_id = query.item[5] ? "[query.item[5]]" : null
-		loaded = load_saved_data(saved_data) && isnum(db_revision) && db_revision >= 0 && isnum(paid_rank) && paid_rank >= 0 && paid_rank <= prestige_rank && earned_rank == prestige_rank && ((paid_rank < prestige_rank) == !!pending_round_id)
+		pending_prestiges = text2num("[query.item[3]]")
+		pending_round_id = query.item[4] ? "[query.item[4]]" : null
+		loaded = load_saved_data(saved_data) && isnum(db_revision) && db_revision >= 0 && isnum(pending_prestiges) && pending_prestiges >= 0 && pending_prestiges <= CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES && (!!pending_prestiges == !!pending_round_id)
 		if(loaded && pending_round_id == GLOB.round_id)
-			round_prestiges = prestige_rank - paid_rank
+			round_prestiges = pending_prestiges
 	catch(var/exception/error)
-		stack_trace("Invalid Chappy Puncher database profile for [account_ckey]/[account_slot]: [error]")
+		stack_trace("Invalid Chappy Puncher database profile for [account_ckey]: [error]")
 		loaded = FALSE
 	qdel(query)
 	loading = FALSE
@@ -749,21 +786,21 @@
 	if(!loaded || saving || !dirty || !account_ckey || !SSdbcore.IsConnected() || (!shutdown && SSdbcore.shutting_down))
 		return FALSE
 	saving = TRUE
-	if(paid_rank > prestige_rank || prestige_rank > CHAPPY_PUNCHER_MAX_RANK || ((paid_rank < prestige_rank) != !!pending_round_id))
+	if(pending_prestiges < 0 || pending_prestiges > CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES || prestige_rank > CHAPPY_PUNCHER_MAX_RANK || (!!pending_prestiges != !!pending_round_id))
 		saving = FALSE
-		stack_trace("Invalid Chappy Puncher pending prestige for [account_ckey]/[account_slot]")
+		stack_trace("Invalid Chappy Puncher pending prestige for [account_ckey]")
 		return FALSE
 	var/snapshot = serialize_profile()
 	if(length(snapshot) > 4096)
 		saving = FALSE
-		stack_trace("Chappy Puncher profile exceeded the database snapshot limit for [account_ckey]/[account_slot]")
+		stack_trace("Chappy Puncher profile exceeded the database snapshot limit for [account_ckey]")
 		return FALSE
 	var/datum/db_query/query = SSdbcore.NewQuery(
 		{"UPDATE [format_table_name("chappy_puncher")]
-		SET profile_data = :data, revision = revision + 1, earned_rank = :rank, pending_round_id = :round_id
-		WHERE ckey = :ckey AND character_slot = :slot AND revision = :revision AND paid_rank = :paid_rank"},
-		list("ckey" = account_ckey, "slot" = account_slot, "data" = snapshot, "revision" = db_revision,
-			"rank" = prestige_rank, "round_id" = pending_round_id, "paid_rank" = paid_rank), shutdown,
+		SET profile_data = :data, revision = revision + 1, pending_prestiges = :count, pending_round_id = :round_id
+		WHERE ckey = :ckey AND revision = :revision"},
+		list("ckey" = account_ckey, "data" = snapshot, "revision" = db_revision,
+			"count" = pending_prestiges, "round_id" = pending_round_id), shutdown,
 	)
 	if(!query || !query.Execute(!shutdown))
 		qdel(query)
@@ -781,26 +818,25 @@
 	saving = FALSE
 	return TRUE
 
-/// Atomically credit precisely one outstanding account/slot. The fixed,
-/// parameterized predicates make repeated or competing settlement attempts
-/// harmless, and separate slot payments add to the same account wallet.
-/proc/settle_chappy_puncher_prestige(account_ckey, slot, round_id, paid_rank, earned_rank)
-	if(!chappy_puncher_save_path(account_ckey, slot) || !round_id || !isnum(paid_rank) || !isnum(earned_rank) || paid_rank < 0 || earned_rank > CHAPPY_PUNCHER_MAX_RANK || earned_rank <= paid_rank || paid_rank != round(paid_rank) || earned_rank != round(earned_rank))
+/// Atomically credit the outstanding rewards for one authenticated account.
+/// Exact pending count, round, and revision predicates prevent retry payouts.
+/proc/settle_chappy_puncher_prestige(account_ckey, round_id, count, revision)
+	if(!chappy_puncher_valid_ckey(account_ckey) || !round_id || !isnum(count) || count < 1 || count > CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES || count != round(count) || !isnum(revision) || revision < 0)
 		return FALSE
-	var/amount = (earned_rank - paid_rank) * CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS
+	var/amount = count * CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS
 	var/datum/db_query/query = SSdbcore.NewQuery(
 		{"UPDATE [format_table_name("chappy_puncher")] AS profile
 		JOIN [format_table_name("player")] AS wallet ON wallet.ckey = profile.ckey
-		SET profile.paid_rank = :rank, profile.pending_round_id = NULL,
+		SET profile.pending_prestiges = 0, profile.pending_round_id = NULL,
 			profile.revision = profile.revision + 1, wallet.metacoins = wallet.metacoins + :amount
-		WHERE profile.ckey = :ckey AND profile.character_slot = :slot
-			AND profile.pending_round_id = :round_id AND profile.paid_rank = :paid_rank AND profile.earned_rank = :rank"},
-		list("ckey" = account_ckey, "slot" = slot, "round_id" = round_id, "paid_rank" = paid_rank, "rank" = earned_rank, "amount" = amount),
+		WHERE profile.ckey = :ckey AND profile.pending_round_id = :round_id
+			AND profile.pending_prestiges = :count AND profile.revision = :revision"},
+		list("ckey" = account_ckey, "round_id" = round_id, "count" = count, "revision" = revision, "amount" = amount),
 	)
 	var/success = query?.Execute() && text2num("[query.affected]") > 0
 	qdel(query)
 	if(success)
-		logger.Log(LOG_CATEGORY_ECONOMY, "Chappy Puncher round-end prestige rewarded [account_ckey] [amount] Doubloons", list("slot" = slot, "rank" = earned_rank, "amount" = amount))
+		logger.Log(LOG_CATEGORY_ECONOMY, "Chappy Puncher round-end prestige rewarded [account_ckey] [amount] Doubloons", list("prestiges" = count, "amount" = amount))
 		var/client/owner = GLOB.directory[account_ckey]
 		if(owner?.prefs)
 			owner.prefs.load_metacoins(account_ckey)
@@ -829,11 +865,11 @@
 			profile.save_profile()
 	if(GLOB.round_id && SSdbcore.IsConnected())
 		var/datum/db_query/query = SSdbcore.NewQuery(
-			{"SELECT profile.ckey, profile.character_slot, profile.paid_rank, profile.earned_rank, profile.pending_round_id
+			{"SELECT profile.ckey, profile.pending_prestiges, profile.pending_round_id, profile.revision
 			FROM [format_table_name("chappy_puncher")] AS profile
 			JOIN [format_table_name("round")] AS earned_round ON earned_round.id = profile.pending_round_id
 			JOIN [format_table_name("round")] AS current_round ON current_round.id = :round_id
-			WHERE profile.pending_round_id <= :round_id AND profile.earned_rank > profile.paid_rank
+			WHERE profile.pending_round_id <= :round_id AND profile.pending_prestiges > 0
 				AND ((earned_round.server_ip = current_round.server_ip AND earned_round.server_port = current_round.server_port)
 					OR earned_round.end_datetime IS NOT NULL OR earned_round.shutdown_datetime IS NOT NULL)"},
 			list("round_id" = GLOB.round_id),
@@ -845,51 +881,43 @@
 		qdel(query)
 		for(var/list/row as anything in pending)
 			var/account = row[1]
-			var/slot = text2num("[row[2]]")
-			var/paid = text2num("[row[3]]")
-			var/earned = text2num("[row[4]]")
-			var/earned_round = "[row[5]]"
-			var/key = chappy_puncher_save_path(account, slot)
-			var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[key]
+			var/count = text2num("[row[2]]")
+			var/earned_round = "[row[3]]"
+			var/revision = text2num("[row[4]]")
+			var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[account]
 			// Never settle an older checkpoint while a newer local save is
 			// pending. Shutdown can retry it; the next round-end can pay it.
 			if(profile?.saving || (profile?.loaded && profile.dirty))
 				continue
-			var/success = settle_chappy_puncher_prestige(account, slot, earned_round, paid, earned)
+			var/success = settle_chappy_puncher_prestige(account, earned_round, count, revision)
 			if(success && profile)
-				// Invalidate the checkpoint; a shutdown save must not restore paid ranks.
+				// Invalidate the checkpoint; a shutdown save must not restore cleared rewards.
 				profile.loaded = FALSE
 			if(earned_round == GLOB.round_id)
-				var/count = earned - paid
-				reported[key] = TRUE
-				report += "[html_encode(account)] (character slot [slot]): [count] prestige[count == 1 ? "" : "s"] — [count * CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS] Doubloons [success ? "deposited" : "pending settlement"]."
+				reported[account] = TRUE
+				report += "[html_encode(account)]: [count] prestige[count == 1 ? "" : "s"] — [count * CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS] Doubloons [success ? "deposited" : "pending settlement"]."
 	// Preserve the report even on a database outage, but never claim payment
 	// for a checkpoint which could not be confirmed.
 	for(var/key in chappy_puncher_profiles)
 		var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[key]
 		if(profile.round_prestiges && !reported[key])
-			report += "[html_encode(profile.account_ckey)] (character slot [profile.account_slot]): [profile.round_prestiges] prestige[profile.round_prestiges == 1 ? "" : "s"] — payment pending database confirmation."
+			report += "[html_encode(profile.account_ckey)]: [profile.round_prestiges] prestige[profile.round_prestiges == 1 ? "" : "s"] — payment pending database confirmation."
 	if(length(report))
 		return "<div class='panel'><h2>Chappy Puncher Prestiges</h2>[report.Join("<br>")]</div>"
 
-/// The identity is from the authenticated round-start character, never a request parameter.
-/// Keep the old path helper for one-time imports and reject malformed identities.
-/proc/chappy_puncher_save_path(account_ckey, slot)
-	if(!istext(account_ckey) || !length(account_ckey) || length(account_ckey) > 32 || account_ckey != ckey(account_ckey) || !isnum(slot) || slot < 1 || slot != round(slot) || slot > 255)
-		return
-	return "data/player_saves/[account_ckey[1]]/[account_ckey]/crate_tycoon_[slot].sav"
+/// Accept only canonical authenticated ckeys, never a supplied file path or SQL fragment.
+/proc/chappy_puncher_valid_ckey(account_ckey)
+	return istext(account_ckey) && length(account_ckey) && length(account_ckey) <= 32 && account_ckey == ckey(account_ckey)
 
-/datum/controller/subsystem/modular_computers/proc/get_chappy_puncher_profile(account_ckey, slot)
-	var/key = chappy_puncher_save_path(account_ckey, slot)
-	if(!key || account_ckey == "mockclient")
+/datum/controller/subsystem/modular_computers/proc/get_chappy_puncher_profile(account_ckey)
+	if(!chappy_puncher_valid_ckey(account_ckey) || account_ckey == "mockclient")
 		return
-	var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[key]
+	var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[account_ckey]
 	if(!profile)
 		profile = new
 		profile.account_ckey = account_ckey
-		profile.account_slot = slot
 		profile.loaded = FALSE
-		chappy_puncher_profiles[key] = profile
+		chappy_puncher_profiles[account_ckey] = profile
 	if(!profile.loaded && !profile.loading && !profile.saving && COOLDOWN_FINISHED(profile, database_retry))
 		profile.loading = TRUE
 		INVOKE_ASYNC(profile, TYPE_PROC_REF(/datum/chappy_puncher_profile, load_database))
@@ -912,5 +940,6 @@
 #undef CHAPPY_PUNCHER_PRESTIGE_TARGET
 #undef CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT
 #undef CHAPPY_PUNCHER_MAX_RANK
+#undef CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES
 #undef CHAPPY_PUNCHER_MAX_CORES
 #undef CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS

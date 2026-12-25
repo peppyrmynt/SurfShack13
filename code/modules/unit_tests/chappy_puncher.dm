@@ -20,14 +20,12 @@
 		TEST_ASSERT_EQUAL(test_pda.used_capacity, used_storage, "Reinstalling the game must not consume PDA storage")
 
 /datum/unit_test/chappy_puncher/Run()
-	// Account and slot must both be part of the save identity.
-	TEST_ASSERT_NOTEQUAL(chappy_puncher_save_path("testaccount", 1), chappy_puncher_save_path("testaccount", 2), "Slots must be separate")
-	TEST_ASSERT_NOTEQUAL(chappy_puncher_save_path("testaccount", 1), chappy_puncher_save_path("anotheraccount", 1), "Accounts must be separate")
-	TEST_ASSERT_NULL(chappy_puncher_save_path("../invalid", 1), "Reject invalid account paths")
-	TEST_ASSERT_NULL(chappy_puncher_save_path("testaccount", 1.5), "Reject invalid slots")
-	TEST_ASSERT_NULL(chappy_puncher_save_path("test'; DROP TABLE player;--", 1), "Reject SQL metacharacters in account identifiers")
-	TEST_ASSERT_NULL(chappy_puncher_save_path("testaccount", "1 OR 1=1"), "Reject nonnumeric slots")
-	TEST_ASSERT_EQUAL(chappy_puncher_save_path("testaccount", 1), "data/player_saves/t/testaccount/crate_tycoon_1.sav", "Existing prototype saves must remain accessible")
+	// The save identity is only the canonical authenticated ckey.
+	TEST_ASSERT(chappy_puncher_valid_ckey("testaccount"), "Accept a canonical ckey")
+	TEST_ASSERT(chappy_puncher_valid_ckey("anotheraccount"), "Accept another independent ckey")
+	TEST_ASSERT(!chappy_puncher_valid_ckey("../invalid"), "Reject invalid account paths")
+	TEST_ASSERT(!chappy_puncher_valid_ckey("test'; DROP TABLE player;--"), "Reject SQL metacharacters in account identifiers")
+	TEST_ASSERT(!chappy_puncher_valid_ckey(list("testaccount")), "Reject malformed identities")
 
 	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
 	TEST_ASSERT(profile.loaded, "New save should be playable")
@@ -100,8 +98,8 @@
 	TEST_ASSERT_EQUAL(profile.lifetime_earned, 2000000, "Prestige preserves lifetime stats")
 	TEST_ASSERT_EQUAL(profile.prestige_rank, 1, "Prestige increases rank")
 	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 100, "One prestige earns exactly 100 Doubloons even when it yields two cores")
-	profile.paid_rank = 1
-	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 0, "The paid rank prevents repeated settlement")
+	profile.pending_prestiges = 0
+	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 0, "Clearing pending rewards prevents repeated settlement")
 	TEST_ASSERT("prestige" in profile.achievements, "Prestige grants achievement")
 
 	COOLDOWN_RESET(profile, action_cooldown)
@@ -230,6 +228,36 @@
 	profile.levels["loader"] = 1
 	TEST_ASSERT(profile.produce(2), "Automation remains available after the limit")
 
+/datum/unit_test/chappy_puncher_automation_location/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	profile.levels["loader"] = 1
+	TEST_ASSERT(profile.produce(2, 1), "Full-speed production on station/Lavaland")
+	TEST_ASSERT_EQUAL(profile.balance, 2, "Full output")
+	TEST_ASSERT(profile.produce(2, 0.5), "Half-speed production away from station/Lavaland")
+	TEST_ASSERT_EQUAL(profile.balance, 3, "Half output")
+	TEST_ASSERT(!profile.produce(10, 0), "Storage prevents passive production")
+	TEST_ASSERT_EQUAL(profile.balance, 3, "No production while inside a locker")
+	TEST_ASSERT(!profile.produce(1, 0.5), "Fractional half-speed production waits for another tick")
+	TEST_ASSERT(profile.produce(1, 0.5), "Half punches accumulate without rounding up")
+	TEST_ASSERT_EQUAL(profile.balance, 4, "Exactly one punch for two half-speed seconds")
+	TEST_ASSERT(profile.produce(2, 1), "Full production resumes after leaving storage")
+	TEST_ASSERT_EQUAL(profile.balance, 6, "No catch-up production")
+
+	// Use actual map traits, regardless of station map or z-level numbering.
+	var/list/station_levels = SSmapping.levels_by_trait(ZTRAIT_STATION)
+	for(var/z_level in station_levels)
+		TEST_ASSERT_EQUAL(chappy_puncher_z_multiplier(z_level), 1, "Every station z-level has full production")
+	for(var/z_level in SSmapping.levels_by_trait(ZTRAIT_LAVA_RUINS))
+		TEST_ASSERT_EQUAL(chappy_puncher_z_multiplier(z_level), 1, "Every Lavaland z-level has full production")
+	for(var/z_level in SSmapping.levels_by_trait(ZTRAIT_CENTCOM))
+		TEST_ASSERT_EQUAL(chappy_puncher_z_multiplier(z_level), 0.5, "CentCom has half production")
+	var/obj/structure/closet/locker = allocate(/obj/structure/closet)
+	var/mob/living/carbon/human/player = allocate(/mob/living/carbon/human)
+	player.forceMove(locker)
+	TEST_ASSERT_EQUAL(chappy_puncher_production_multiplier(player), 0, "Being inside a locker stops automation")
+	player.forceMove(get_turf(locker))
+	TEST_ASSERT(chappy_puncher_production_multiplier(player) > 0, "Leaving a locker resumes automation")
+
 /// Runtime database test; writes only a synthetic account in the disposable CI database.
 /datum/unit_test/chappy_puncher_database
 	var/test_ckey
@@ -252,6 +280,7 @@
 	check_database_profiles()
 
 	SSmodular_computers.chappy_manual_clicks -= test_ckey
+	SSmodular_computers.chappy_puncher_profiles -= test_ckey
 
 	// Only remove the exact synthetic account that this test inserted.
 	query = SSdbcore.NewQuery(
@@ -270,58 +299,55 @@
 /datum/unit_test/chappy_puncher_database/proc/check_database_profiles()
 	var/datum/chappy_puncher_profile/first = allocate(/datum/chappy_puncher_profile)
 	first.account_ckey = test_ckey
-	first.account_slot = 1
 	TEST_ASSERT(first.load_database(), "Create a database-backed profile")
 	var/datum/chappy_puncher_profile/stale = allocate(/datum/chappy_puncher_profile)
 	stale.account_ckey = test_ckey
-	stale.account_slot = 1
 	TEST_ASSERT(stale.load_database(), "Load the same revision into a second profile")
 
 	TEST_ASSERT(GLOB.round_id, "CI has an initialized database round")
 	first.gain(1000000)
 	TEST_ASSERT(first.prestige(), "Prestige checkpoints without crediting the account")
 	TEST_ASSERT_EQUAL(first.pending_doubloons(), 100, "Prestige reward is pending")
-	TEST_ASSERT_EQUAL(first.paid_rank, 0, "Paid rank stays unchanged mid-round")
+	TEST_ASSERT_EQUAL(first.pending_prestiges, 1, "The pending reward is recorded separately from rank")
 	TEST_ASSERT_EQUAL(first.pending_round_id, GLOB.round_id, "Reward is bound to the server round")
 	stale.gain(1000000)
 	stale.prestige()
 	TEST_ASSERT(!stale.loaded, "A stale revision must be rejected, not overwrite or pay again")
 	TEST_ASSERT(stale.load_database(), "Reload the authoritative database profile")
 	TEST_ASSERT_EQUAL(stale.prestige_rank, 1, "No duplicate prestige was committed")
-	TEST_ASSERT_EQUAL(stale.paid_rank, 0, "No payout was committed")
+	TEST_ASSERT_EQUAL(stale.pending_prestiges, 1, "The existing reward remains pending")
 
 	COOLDOWN_RESET(first, action_cooldown)
 	first.gain(2000000)
 	TEST_ASSERT(first.prestige(), "Multiple prestiges can accumulate in one round")
 	TEST_ASSERT_EQUAL(first.pending_doubloons(), 200, "Both same-round rewards are pending")
 
-	var/datum/chappy_puncher_profile/second_slot = allocate(/datum/chappy_puncher_profile)
-	second_slot.account_ckey = test_ckey
-	second_slot.account_slot = 2
-	TEST_ASSERT(second_slot.load_database(), "Open another character slot")
-	TEST_ASSERT_EQUAL(second_slot.prestige_rank, 0, "Character slots have independent profiles")
-	second_slot.gain(1000000)
-	TEST_ASSERT(second_slot.prestige(), "Another slot can earn its own payout")
+	// The same account opens the same profile, regardless of its current character.
+	SSmodular_computers.chappy_puncher_profiles[test_ckey] = first
+	var/datum/chappy_puncher_profile/shared = SSmodular_computers.get_chappy_puncher_profile(test_ckey)
+	TEST_ASSERT_EQUAL(shared, first, "One shared account profile")
+	TEST_ASSERT_EQUAL(shared.prestige_rank, 2, "Character changes cannot reset prestige")
 	TEST_ASSERT_EQUAL(read_wallet(), 0, "The actual account wallet remains unchanged during the round")
 
 	// Exercise the atomic settlement used exclusively by the round-end callback.
-	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, 1, "0", 0, 2), "A different round cannot release rewards")
-	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, 1, GLOB.round_id, 0, 1), "Stale earned rank cannot release rewards")
-	TEST_ASSERT(settle_chappy_puncher_prestige(test_ckey, 1, GLOB.round_id, 0, 2), "Round-end settlement pays both prestiges")
+	var/revision = first.db_revision
+	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, "0", 2, revision), "A different round cannot release rewards")
+	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, GLOB.round_id, 1, revision), "Stale pending count cannot release rewards")
+	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, GLOB.round_id, 2, revision - 1), "Stale revision cannot release rewards")
+	TEST_ASSERT(settle_chappy_puncher_prestige(test_ckey, GLOB.round_id, 2, revision), "Round-end settlement pays both prestiges")
 	TEST_ASSERT_EQUAL(read_wallet(), 200, "Exactly 100 Doubloons per prestige")
-	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, 1, GLOB.round_id, 0, 2), "Repeated payout cannot credit twice")
-	TEST_ASSERT(settle_chappy_puncher_prestige(test_ckey, 2, GLOB.round_id, 0, 1), "Disconnected second slot can be settled")
-	TEST_ASSERT_EQUAL(read_wallet(), 300, "All slots pay the same account wallet")
+	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, GLOB.round_id, 2, revision), "Repeated payout cannot credit twice")
 	TEST_ASSERT(first.load_database(), "Reload settled profile")
-	TEST_ASSERT_EQUAL(first.paid_rank, 2, "Paid rank advances only at settlement")
+	TEST_ASSERT_EQUAL(first.prestige_rank, 2, "Settlement preserves the game prestige rank")
 	TEST_ASSERT_EQUAL(first.pending_doubloons(), 0, "No pending reward after settlement")
 	TEST_ASSERT_NULL(first.pending_round_id, "Pending round clears only at settlement")
 
 	SSmodular_computers.chappy_manual_clicks[test_ckey] = 4999
 	COOLDOWN_RESET(first, action_cooldown)
-	TEST_ASSERT(first.punch_chappy(), "The final manual click is accepted on the first slot")
-	COOLDOWN_RESET(second_slot, action_cooldown)
-	TEST_ASSERT(!second_slot.punch_chappy(), "Another slot cannot bypass the same account limit")
+	TEST_ASSERT(first.punch_chappy(), "The final manual click is accepted")
+	COOLDOWN_RESET(first, action_cooldown)
+	shared = SSmodular_computers.get_chappy_puncher_profile(test_ckey)
+	TEST_ASSERT(!shared.punch_chappy(), "Reopening the shared account cannot bypass the shift limit")
 	SSmodular_computers.chappy_manual_clicks -= test_ckey
 
 /datum/unit_test/chappy_puncher_database/proc/read_wallet()

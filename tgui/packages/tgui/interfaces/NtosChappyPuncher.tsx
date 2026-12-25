@@ -61,7 +61,6 @@ type Achievement = {
 type Data = {
   available: BooleanLike;
   message?: string;
-  slot: number;
   balance: number;
   balance_cap: number;
   per_click: number;
@@ -72,6 +71,7 @@ type Data = {
   account_doubloons?: number;
   pending_doubloons: number;
   per_second: number;
+  production_multiplier: number;
   can_punch: BooleanLike;
   manual_clicks_remaining: number;
   manual_click_limit: number;
@@ -244,7 +244,6 @@ export function NtosChappyPuncher() {
   const {
     available,
     message,
-    slot,
     balance,
     balance_cap,
     per_click,
@@ -255,6 +254,7 @@ export function NtosChappyPuncher() {
     account_doubloons,
     pending_doubloons,
     per_second,
+    production_multiplier,
     can_punch,
     manual_clicks_remaining,
     manual_click_limit,
@@ -297,11 +297,7 @@ export function NtosChappyPuncher() {
       <NtosWindow.Content scrollable>
         <Section
           title="Donksoft NT Robotics Simulator"
-          buttons={
-            <Box color="label">
-              Slot {slot} · Rank {prestige_rank}
-            </Box>
-          }
+          buttons={<Box color="label">Rank {prestige_rank}</Box>}
         >
           <Stack align="center">
             <Stack.Item>
@@ -348,6 +344,14 @@ export function NtosChappyPuncher() {
                 {format(balance)}
               </Box>
               <Box color="label">Punches · {format(per_second)}/sec</Box>
+              {production_multiplier === 0 && (
+                <Box color="bad">Automation paused inside storage.</Box>
+              )}
+              {production_multiplier === 0.5 && (
+                <Box color="average">
+                  Away from station and Lavaland: 50% automation.
+                </Box>
+              )}
               <Stack align="center">
                 <Stack.Item>
                   <SuperMatterSprite />
@@ -729,7 +733,7 @@ export function NtosChappyPuncher() {
           </>
         )}
         <Box color="label" fontSize="11px">
-          Training records are saved to your character slot in the NT database.
+          Training records are saved to your BYOND account in the NT database.
           Keep the powered PDA on your person during a shift to run automation.
           Offline time gives no punches. Prestige Doubloons are deposited at
           round end.

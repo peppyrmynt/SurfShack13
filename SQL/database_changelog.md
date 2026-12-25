@@ -2,17 +2,23 @@ Any time you make a change to the schema files, remember to increment the databa
 
 Make sure to also update `DB_MAJOR_VERSION` and `DB_MINOR_VERSION`, which can be found in `code/__DEFINES/subsystem.dm`.
 
-The latest database version is 5.30; The query to update the schema revision table is:
+The latest database version is 5.31; The query to update the schema revision table is:
 
 ```sql
-INSERT INTO `schema_revision` (`major`, `minor`) VALUES (5, 30);
+INSERT INTO `schema_revision` (`major`, `minor`) VALUES (5, 31);
 ```
 or
 
 ```sql
-INSERT INTO `SS13_schema_revision` (`major`, `minor`) VALUES (5, 30);
+INSERT INTO `SS13_schema_revision` (`major`, `minor`) VALUES (5, 31);
 ```
 In any query remember to add a prefix to the table names if you use one.
+-----------------------------------------------------
+Version 5.31, 25 December 2026, Surf Shack
+Chappy Puncher now stores exactly one profile per ckey, no character slot. With the game stopped, back up the database and run `SQL/chappy_puncher_530_to_531.sql` on a 5.30 database. If upgrading from 5.29, perform the 5.30 migration first. For a prefixed database, add the configured table prefix to the four table names in the migration (chappy_puncher, chappy_puncher_account_new, chappy_puncher_slot_backup, schema_revision).
+
+The highest prestige rank is selected for each ckey, then highest lifetime production, then the lowest slot as the deterministic tie-breaker. Pending rewards from **all** old slots are summed and assigned the latest pending round ID; already paid ranks are not re-awarded. No player wallet is changed by migration. The previous table is renamed to `chappy_puncher_slot_backup` for verification; archive it and remove it after verifying the migration and making a backup. It is never accessed by normal gameplay.
+
 -----------------------------------------------------
 Version 5.30, 25 December 2026, Surf Shack
 Track outstanding Chappy Puncher rank rewards in the existing bounded profile row. Existing ranks were already paid; do not credit them again.
