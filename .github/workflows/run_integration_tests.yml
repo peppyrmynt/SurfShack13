@@ -49,6 +49,16 @@ jobs:
           mysql -u root -proot tg_ci < SQL/tgstation_schema.sql
           mysql -u root -proot -e 'CREATE DATABASE tg_ci_prefixed;'
           mysql -u root -proot tg_ci_prefixed < SQL/tgstation_schema_prefixed.sql
+          # Match tools/ci/ci_config.txt. The game must not connect as root.
+          # These credentials are for the disposable, loopback-only CI databases.
+          mysql -u root -proot <<'SQL'
+          CREATE USER 'tg_ci'@'127.0.0.1' IDENTIFIED BY 'tg_ci_test';
+          GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE ON tg_ci.* TO 'tg_ci'@'127.0.0.1';
+          GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE ON tg_ci_prefixed.* TO 'tg_ci'@'127.0.0.1';
+          SQL
+          # Verify the same TCP credentials the BYOND server will use.
+          mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u tg_ci -ptg_ci_test tg_ci -e 'SELECT major, minor FROM schema_revision;'
+          mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u tg_ci -ptg_ci_test tg_ci_prefixed -e 'SELECT major, minor FROM SS13_schema_revision;'
       - name: Install rust-g
         run: |
           bash tools/ci/install_rust_g.sh

@@ -26,6 +26,28 @@
 	extra_price = PAYCHECK_LOWER * 0.6
 	payment_department = NO_FREEBIES
 
+/obj/machinery/vending/sustenance/Initialize(mapload)
+	// Only permanent brig gets the discounted PDA, not labor camps or ruins.
+	if(type == /obj/machinery/vending/sustenance && istype(get_area(src), /area/station/security/prison))
+		products = products.Copy()
+		products[/obj/item/modular_computer/pda/clear] = 6
+	return ..()
+
+/obj/machinery/vending/sustenance/build_inventories(start_empty)
+	. = ..()
+	set_prison_pda_price()
+
+/obj/machinery/vending/sustenance/reset_prices(list/recordlist, list/premiumlist)
+	. = ..()
+	set_prison_pda_price()
+
+/// Apply the fixed prison price locally, including after economy price resets.
+/obj/machinery/vending/sustenance/proc/set_prison_pda_price()
+	for(var/datum/data/vending_product/record as anything in product_records)
+		if(record.product_path == /obj/item/modular_computer/pda/clear)
+			record.custom_price = 50
+			break
+
 /obj/item/vending_refill/sustenance
 	machine_name = "Sustenance Vendor"
 	icon_state = "refill_snack"

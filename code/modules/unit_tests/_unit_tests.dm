@@ -117,6 +117,7 @@
 #include "cargo_selling.dm"
 #include "chain_pull_through_space.dm"
 #include "changeling.dm"
+#include "chappy_puncher.dm"
 #include "chat_filter.dm"
 #include "circuit_component_category.dm"
 #include "client_colours.dm"

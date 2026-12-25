@@ -21,13 +21,13 @@
 		"SELECT metacoins FROM [format_table_name("player")] WHERE ckey = :ckey",
 		list("ckey" = ckey)
 	)
-	var/mc_count = 0
-	if(query_get_metacoins.warn_execute())
-		if(query_get_metacoins.NextRow())
-			mc_count = query_get_metacoins.item[1]
-
+	// Preserve the existing wallet cache when a refresh fails, rather than
+	// reporting a fictional zero balance. SQL may return a number or a string.
+	if(query_get_metacoins?.warn_execute() && query_get_metacoins.NextRow())
+		var/mc_count = text2num("[query_get_metacoins.item[1]]")
+		if(isnum(mc_count))
+			metacoins = mc_count
 	qdel(query_get_metacoins)
-	metacoins = text2num(mc_count)
 
 /datum/preferences/proc/adjust_metacoins(ckey, amount, reason = null, announces = TRUE, respects_roundcap = FALSE)
 	if(!ckey || ckey == "mockclient" || !SSdbcore.IsConnected())
