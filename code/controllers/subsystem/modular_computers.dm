@@ -31,7 +31,7 @@ SUBSYSTEM_DEF(modular_computers)
 	/// Preserve the minute cadence of coupon announcements while processing saves.
 	COOLDOWN_DECLARE(coupon_check)
 
-	/// Shared Chappy Puncher database profiles, keyed by authenticated ckey.
+	/// Shared Slappy Chappy database profiles, keyed by authenticated ckey.
 	var/list/datum/chappy_puncher_profile/chappy_puncher_profiles = list()
 	/// Round-robin cursor for the capped ordinary save pass.
 	var/chappy_checkpoint_cursor = 0

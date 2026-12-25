@@ -8,15 +8,17 @@
 	for(var/pda_type as anything in pda_types)
 		var/obj/item/modular_computer/pda/test_pda = allocate(pda_type)
 		var/datum/computer_file/program/chappy_puncher/game = locate() in test_pda.stored_files
-		TEST_ASSERT_NOTNULL(game, "[pda_type] must preload Chappy Puncher")
-		TEST_ASSERT_EQUAL(game.size, 0, "Chappy Puncher must take no PDA storage")
+		TEST_ASSERT_NOTNULL(game, "[pda_type] must preload Slappy Chappy")
+		TEST_ASSERT_EQUAL(game.size, 0, "Slappy Chappy must take no PDA storage")
+		TEST_ASSERT_EQUAL(game.filedesc, "Slappy Chappy", "Every PDA displays the new game title")
+		TEST_ASSERT_EQUAL(game.filename, "chappypuncher", "The stable program ID preserves compatibility")
 
 		var/used_storage = test_pda.used_capacity
-		TEST_ASSERT(test_pda.remove_file(game), "Chappy Puncher should remain removable")
+		TEST_ASSERT(test_pda.remove_file(game), "Slappy Chappy should remain removable")
 		TEST_ASSERT_EQUAL(test_pda.used_capacity, used_storage, "Removing the game must not change storage usage")
 
 		var/datum/computer_file/program/chappy_puncher/reinstalled = allocate(/datum/computer_file/program/chappy_puncher)
-		TEST_ASSERT(test_pda.store_file(reinstalled), "Chappy Puncher can be reinstalled")
+		TEST_ASSERT(test_pda.store_file(reinstalled), "Slappy Chappy can be reinstalled")
 		TEST_ASSERT_EQUAL(test_pda.used_capacity, used_storage, "Reinstalling the game must not consume PDA storage")
 
 /datum/unit_test/chappy_puncher/Run()

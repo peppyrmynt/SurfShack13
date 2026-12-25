@@ -792,7 +792,7 @@ export function NtosChappyPuncher() {
     <NtosWindow width={440} height={650}>
       <NtosWindow.Content scrollable>
         <Section
-          title="Donksoft NT Robotics Simulator"
+          title="Slappy Chappy · NT Robotics"
           buttons={<Box color="label">Rank {prestige_rank}</Box>}
         >
           <Stack align="center">

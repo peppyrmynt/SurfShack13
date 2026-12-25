@@ -61,7 +61,7 @@
 	return ..()
 
 /obj/item/modular_computer/pda/install_default_programs()
-	// Ship Chappy Puncher on every PDA, including special PDAs without the standard app suite.
+	// Ship Slappy Chappy on every PDA, including special PDAs without the standard app suite.
 	var/list/apps_to_download = list(/datum/computer_file/program/chappy_puncher)
 	if(has_pda_programs)
 		apps_to_download += default_programs + pda_programs

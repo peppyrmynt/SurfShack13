@@ -19,9 +19,9 @@
 
 /datum/computer_file/program/chappy_puncher
 	filename = "chappypuncher"
-	filedesc = "Chappy Puncher"
+	filedesc = "Slappy Chappy"
 	downloader_category = PROGRAM_CATEGORY_GAMES
-	extended_desc = "Donksoft presents Chappy Puncher, an NT Robotics exosuit training simulator! Pulverize the Chappy training target, order simulated mechs from Supply, and synthesize Super Matter Cores. Training records carry over between shifts."
+	extended_desc = "Donksoft presents Slappy Chappy, an NT Robotics exosuit training simulator! Pulverize the Chappy training target, order simulated mechs from Supply, and synthesize Super Matter Cores. Training records carry over between shifts."
 	program_open_overlay = "arcade"
 	program_flags = PROGRAM_ON_NTNET_STORE
 	can_run_on_flags = PROGRAM_PDA
@@ -905,7 +905,7 @@
 				best_rank = prestige_rank
 				best_lifetime = lifetime_earned
 		catch(var/exception/error)
-			stack_trace("Could not import Chappy Puncher save '[path]': [error]")
+			stack_trace("Could not import Slappy Chappy save '[path]': [error]")
 	if(!isnull(best_snapshot))
 		return load_saved_data(json_decode(best_snapshot))
 	return !found_legacy
@@ -964,7 +964,7 @@
 		if(loaded && pending_round_id == GLOB.round_id)
 			round_prestiges = pending_prestiges
 	catch(var/exception/error)
-		stack_trace("Invalid Chappy Puncher database profile for [account_ckey]: [error]")
+		stack_trace("Invalid Slappy Chappy database profile for [account_ckey]: [error]")
 		loaded = FALSE
 	qdel(query)
 	loading = FALSE
@@ -979,7 +979,7 @@
 
 /// Save only dirty profiles. Prestige progress is committed now, but this
 /// statement cannot write to the player wallet. The round-end settlement is
-/// the only Chappy Puncher code allowed to credit the account.
+/// the only Slappy Chappy code allowed to credit the account.
 /datum/chappy_puncher_profile/proc/save_profile(shutdown = FALSE)
 	if(!loaded || saving || !dirty || !account_ckey || !SSdbcore.IsConnected() || (!shutdown && SSdbcore.shutting_down))
 		return FALSE
@@ -987,12 +987,12 @@
 	COOLDOWN_START(src, checkpoint_due, 1 MINUTES)
 	if(pending_prestiges < 0 || pending_prestiges > CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES || prestige_rank > CHAPPY_PUNCHER_MAX_RANK || (!!pending_prestiges != !!pending_round_id))
 		saving = FALSE
-		stack_trace("Invalid Chappy Puncher pending prestige for [account_ckey]")
+		stack_trace("Invalid Slappy Chappy pending prestige for [account_ckey]")
 		return FALSE
 	var/snapshot = serialize_profile()
 	if(length(snapshot) > 4096)
 		saving = FALSE
-		stack_trace("Chappy Puncher profile exceeded the database snapshot limit for [account_ckey]")
+		stack_trace("Slappy Chappy profile exceeded the database snapshot limit for [account_ckey]")
 		return FALSE
 	var/datum/db_query/query = SSdbcore.NewQuery(
 		{"UPDATE [format_table_name("chappy_puncher")]
@@ -1035,12 +1035,12 @@
 	var/success = query?.Execute() && text2num("[query.affected]") > 0
 	qdel(query)
 	if(success)
-		logger.Log(LOG_CATEGORY_ECONOMY, "Chappy Puncher round-end prestige rewarded [account_ckey] [amount] Doubloons", list("prestiges" = count, "amount" = amount))
+		logger.Log(LOG_CATEGORY_ECONOMY, "Slappy Chappy round-end prestige rewarded [account_ckey] [amount] Doubloons", list("prestiges" = count, "amount" = amount))
 		var/client/owner = GLOB.directory[account_ckey]
 		if(owner?.prefs)
 			owner.prefs.load_metacoins(account_ckey)
 			if(GLOB.directory[account_ckey] == owner)
-				to_chat(owner, span_rose(span_bold("[amount] Doubloons deposited to your account! Reason: Chappy Puncher round-end prestige")))
+				to_chat(owner, span_rose(span_bold("[amount] Doubloons deposited to your account! Reason: Slappy Chappy round-end prestige")))
 	return success
 
 /// Called only after the ticker has transitioned to GAME_STATE_FINISHED.
@@ -1102,7 +1102,7 @@
 		if(profile.round_prestiges && !reported[key])
 			report += "[html_encode(profile.account_ckey)]: [profile.round_prestiges] prestige[profile.round_prestiges == 1 ? "" : "s"] — payment pending database confirmation."
 	if(length(report))
-		return "<div class='panel'><h2>Chappy Puncher Prestiges</h2>[report.Join("<br>")]</div>"
+		return "<div class='panel'><h2>Slappy Chappy Prestiges</h2>[report.Join("<br>")]</div>"
 
 /// Accept only canonical authenticated ckeys, never a supplied file path or SQL fragment.
 /proc/chappy_puncher_valid_ckey(account_ckey)
