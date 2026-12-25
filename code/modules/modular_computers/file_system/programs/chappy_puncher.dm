@@ -12,7 +12,8 @@
 	filename = "chappypuncher"
 	filedesc = "Chappy Puncher"
 	downloader_category = PROGRAM_CATEGORY_GAMES
-	extended_desc = "Pilot an exosuit and punch the Chappy training target! Upgrade your mechs and keep your training score between shifts."
+	extended_desc = "Donksoft presents Chappy Puncher, an NT Robotics exosuit training simulator! Pulverize the Chappy training target, order simulated mechs from Supply, and synthesize Super Matter Cores. Training records carry over between shifts."
+	program_open_overlay = "arcade"
 	program_flags = PROGRAM_ON_NTNET_STORE
 	can_run_on_flags = PROGRAM_PDA
 	size = 3
@@ -182,41 +183,41 @@
 	/// Stable save IDs from the original prototype; only the displayed upgrade names have changed.
 	/// Prices and production are always calculated server-side.
 	var/static/list/upgrade_specs = list(
-		"gloves" = list("name" = "Hydraulic fists", "base_cost" = 25, "click" = 1, "passive" = 0),
-		"loader" = list("name" = "Ripley sparring rig", "base_cost" = 75, "click" = 0, "passive" = 1),
-		"conveyor" = list("name" = "Clarke training chassis", "base_cost" = 400, "click" = 0, "passive" = 5),
-		"fabricator" = list("name" = "Gygax strike simulator", "base_cost" = 2000, "click" = 0, "passive" = 20),
-		"depot" = list("name" = "Durand training squad", "base_cost" = 10000, "click" = 0, "passive" = 100),
-		"phazon" = list("name" = "Phazon phase trainer", "base_cost" = 50000, "click" = 0, "passive" = 500, "max_level" = 12),
-		"marauder" = list("name" = "Marauder combat division", "base_cost" = 250000, "click" = 0, "passive" = 2000, "max_level" = 6),
+		"gloves" = list("name" = "APLU hydraulic manipulators", "base_cost" = 25, "click" = 1, "passive" = 0),
+		"loader" = list("name" = "Ripley APLU", "base_cost" = 75, "click" = 0, "passive" = 1),
+		"conveyor" = list("name" = "Clarke mining exosuit", "base_cost" = 400, "click" = 0, "passive" = 5),
+		"fabricator" = list("name" = "Gygax light combat exosuit", "base_cost" = 2000, "click" = 0, "passive" = 20),
+		"depot" = list("name" = "Durand heavy combat exosuit", "base_cost" = 10000, "click" = 0, "passive" = 100),
+		"phazon" = list("name" = "Phazon phase exosuit", "base_cost" = 50000, "click" = 0, "passive" = 500, "max_level" = 12),
+		"marauder" = list("name" = "Marauder combat exosuit", "base_cost" = 250000, "click" = 0, "passive" = 2000, "max_level" = 6),
 	)
 
-	/// Permanent upgrades bought with reactor cores.
+	/// Permanent upgrades bought with Super Matter Cores.
 	var/static/list/perk_specs = list(
-		"actuators" = list("name" = "Overclocked actuators", "description" = "+2 punches per click per level.", "max_level" = 10),
-		"copilot" = list("name" = "Combat copilot", "description" = "+20% automation output per level.", "max_level" = 10),
-		"logistics" = list("name" = "Salvage logistics", "description" = "5% cheaper equipment per level.", "max_level" = 5),
-		"launch_kit" = list("name" = "Launch kit", "description" = "Start future prestiges with 100 punches per level.", "max_level" = 10),
+		"actuators" = list("name" = "R&D servo overclock", "description" = "+2 punches per click per level.", "max_level" = 10),
+		"copilot" = list("name" = "Posibrain pilot module", "description" = "+20% automation output per level.", "max_level" = 10),
+		"logistics" = list("name" = "Cargo requisition discount", "description" = "5% cheaper equipment per level.", "max_level" = 5),
+		"launch_kit" = list("name" = "Autolathe starter kit", "description" = "Start future prestiges with 100 punches per level.", "max_level" = 10),
 	)
 	var/static/list/challenge_specs = list(
-		"bare_fists" = list("name" = "Bare metal", "description" = "Manual punches and hydraulic fists only. No automation.", "goal" = 1500, "reward" = 1, "seed" = 0),
-		"autopilot" = list("name" = "Unmanned trial", "description" = "Start with 75 punches for a Ripley. No manual punches or fist upgrades.", "goal" = 25000, "reward" = 2, "seed" = 75),
-		"low_power" = list("name" = "Reactor failure", "description" = "Equipment costs twice as much and automation runs at half output (minimum one punch/sec).", "goal" = 50000, "reward" = 3, "seed" = 0),
-		"limited_taps" = list("name" = "Damaged controls", "description" = "Only 100 manual punches. Make every click count and invest in automation.", "goal" = 10000, "reward" = 2, "seed" = 0),
+		"bare_fists" = list("name" = "Assistant certification", "description" = "Robotics is out of stock. Use manual punches and APLU manipulators only. No automation.", "goal" = 1500, "reward" = 1, "seed" = 0),
+		"autopilot" = list("name" = "Silicon crew drill", "description" = "The AI has taken over the mech bay. Start with 75 punches for a Ripley. No manual punches or manipulators.", "goal" = 25000, "reward" = 2, "seed" = 75),
+		"low_power" = list("name" = "Supermatter delamination drill", "description" = "The simulated Supermatter engine has delaminated. Supply prices double and automation runs at half output (minimum one punch/sec).", "goal" = 50000, "reward" = 3, "seed" = 0),
+		"limited_taps" = list("name" = "EMP malfunction drill", "description" = "Your simulator has taken an EMP hit. Only 100 manual punches remain; invest in autonomous exosuits.", "goal" = 10000, "reward" = 2, "seed" = 0),
 	)
 	var/static/list/achievement_specs = list(
-		"first_punch" = list("name" = "First impact", "description" = "Punch Chappy once."),
-		"hundred_clicks" = list("name" = "Pilot aptitude", "description" = "Punch Chappy 100 times."),
-		"thousand" = list("name" = "Sparring partner", "description" = "Generate 1,000 punches."),
-		"automation" = list("name" = "Hangar crew", "description" = "Buy any automated training rig."),
-		"hundred_thousand" = list("name" = "Veteran pilot", "description" = "Generate 100,000 punches."),
-		"million" = list("name" = "Exosuit ace", "description" = "Generate 1,000,000 punches."),
+		"first_punch" = list("name" = "Robotics 101", "description" = "Punch Chappy once."),
+		"hundred_clicks" = list("name" = "Certified greytider", "description" = "Punch Chappy 100 times."),
+		"thousand" = list("name" = "Assistant of the month", "description" = "Generate 1,000 punches."),
+		"automation" = list("name" = "Robotics department", "description" = "Buy any automated training rig."),
+		"hundred_thousand" = list("name" = "R&D approved", "description" = "Generate 100,000 punches."),
+		"million" = list("name" = "Nanotrasen combat ace", "description" = "Generate 1,000,000 punches."),
 		"ten_million" = list("name" = "Chappy's nightmare", "description" = "Generate 10,000,000 punches."),
-		"max_equipment" = list("name" = "Fully calibrated", "description" = "Max out any equipment upgrade."),
-		"prestige" = list("name" = "Reactor reborn", "description" = "Prestige once."),
-		"five_prestiges" = list("name" = "Iron veteran", "description" = "Prestige five times."),
-		"challenge" = list("name" = "Trial by steel", "description" = "Complete a challenge."),
-		"all_challenges" = list("name" = "Master of the hangar", "description" = "Complete all four challenges."),
+		"max_equipment" = list("name" = "Techweb complete", "description" = "Max out any equipment upgrade."),
+		"prestige" = list("name" = "Super Matter rebirth", "description" = "Prestige once."),
+		"five_prestiges" = list("name" = "Central Command commendation", "description" = "Prestige five times."),
+		"challenge" = list("name" = "NT certification", "description" = "Complete a challenge."),
+		"all_challenges" = list("name" = "Head of Robotics", "description" = "Complete all four challenges."),
 	)
 
 /datum/chappy_puncher_profile/New()

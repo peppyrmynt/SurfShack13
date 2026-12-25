@@ -73,7 +73,7 @@
 	profile.gain(499000)
 	TEST_ASSERT_EQUAL(profile.prestige_reward(), 2, "Prestige reward depends on generated punches, not wallet")
 	TEST_ASSERT(profile.prestige(), "Eligible run should prestige")
-	TEST_ASSERT_EQUAL(profile.cores, 2, "Prestige awards reactor cores")
+	TEST_ASSERT_EQUAL(profile.cores, 2, "Prestige awards Super Matter Cores")
 	TEST_ASSERT_EQUAL(profile.balance, 0, "Prestige resets wallet")
 	TEST_ASSERT_EQUAL(profile.levels["loader"], 0, "Prestige resets automation")
 	TEST_ASSERT_EQUAL(profile.lifetime_earned, 500000, "Prestige preserves lifetime stats")

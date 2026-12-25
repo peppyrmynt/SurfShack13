@@ -90,14 +90,90 @@ type Data = {
   achievements: Achievement[];
 };
 
-const tabs = ['Training', 'Prestige', 'Challenges', 'Records'] as const;
+const tabs = ['Robotics', 'Prestige', 'Drills', 'Records'] as const;
 type Tab = (typeof tabs)[number];
 
 const format = (value: number) => value.toLocaleString();
 
+const formatCores = (value: number) =>
+  format(value) + ' Super Matter Core' + (value === 1 ? '' : 's');
+
+// These stable equipment IDs are shared with the existing save format.
+// Use Surf Shack's actual in-game exosuit sprites for the simulator.
+const mechStates: Record<string, string> = {
+  loader: 'ripley',
+  conveyor: 'clarke',
+  fabricator: 'gygax',
+  depot: 'durand',
+  phazon: 'phazon',
+  marauder: 'marauder',
+};
+
+function EquipmentSprite(props: { id: string; size?: number }) {
+  const { id, size = 40 } = props;
+  const manipulator = id === 'gloves';
+  return (
+    <DmIcon
+      icon={
+        manipulator
+          ? 'icons/mob/rideables/mech_construct.dmi'
+          : 'icons/mob/rideables/mecha.dmi'
+      }
+      icon_state={manipulator ? 'ripley_l_arm' : mechStates[id] || 'ripley'}
+      width={size + 'px'}
+      height={size + 'px'}
+      fallback={<Icon name="robot" color="average" size={2} />}
+    />
+  );
+}
+
+// Station stock parts, machines and equipment for the R&D and drill pages.
+const stationSprites: Record<string, { icon: string; state: string }> = {
+  actuators: { icon: 'icons/obj/devices/stock_parts.dmi', state: 'pico_servo' },
+  copilot: { icon: 'icons/obj/devices/assemblies.dmi', state: 'posibrain' },
+  logistics: { icon: 'icons/obj/storage/crates.dmi', state: 'crate' },
+  launch_kit: { icon: 'icons/obj/machines/lathes.dmi', state: 'autolathe' },
+  bare_fists: { icon: 'icons/obj/clothing/under/color.dmi', state: 'jumpsuit' },
+  autopilot: { icon: 'icons/mob/silicon/ai.dmi', state: 'ai-empty' },
+  low_power: {
+    icon: 'icons/obj/machines/engine/supermatter.dmi',
+    state: 'sm_shard',
+  },
+  limited_taps: { icon: 'icons/obj/weapons/grenade.dmi', state: 'emp' },
+};
+
+function StationSprite(props: { id: string }) {
+  const sprite = stationSprites[props.id];
+  if (!sprite) {
+    return <Icon name="wrench" color="label" size={2} />;
+  }
+  return (
+    <DmIcon
+      icon={sprite.icon}
+      icon_state={sprite.state}
+      width="40px"
+      height="40px"
+      fallback={<Icon name="wrench" color="label" size={2} />}
+    />
+  );
+}
+
+function SuperMatterSprite(props: { size?: number }) {
+  const { size = 24 } = props;
+  return (
+    <DmIcon
+      icon="icons/obj/machines/engine/supermatter.dmi"
+      icon_state="sm_shard"
+      width={size + 'px'}
+      height={size + 'px'}
+      fallback={<Icon name="radiation" color="average" />}
+    />
+  );
+}
+
 export function NtosChappyPuncher() {
   const { act, data } = useBackend<Data>();
-  const [tab, setTab] = useState<Tab>('Training');
+  const [tab, setTab] = useState<Tab>('Robotics');
   const [quantity, setQuantity] = useState<Quantity>('1');
   const {
     available,
@@ -142,11 +218,14 @@ export function NtosChappyPuncher() {
   }
 
   const challenge = challenges.find((entry) => entry.id === challenge_id);
+  const activeMech = [...upgrades]
+    .reverse()
+    .find((upgrade) => upgrade.level > 0);
   return (
     <NtosWindow width={440} height={650}>
       <NtosWindow.Content scrollable>
         <Section
-          title="Exosuit sparring simulator"
+          title="Donksoft NT Robotics Simulator"
           buttons={
             <Box color="label">
               Slot {slot} · Rank {prestige_rank}
@@ -155,20 +234,54 @@ export function NtosChappyPuncher() {
         >
           <Stack align="center">
             <Stack.Item>
-              <DmIcon
-                icon="icons/mob/rideables/mecha.dmi"
-                icon_state="gygax"
-                width="72px"
-                height="72px"
-                fallback={<Icon name="robot" size={3} color="average" />}
-              />
+              <Stack vertical align="center">
+                <Stack.Item>
+                  <Stack align="center">
+                    <Stack.Item>
+                      <EquipmentSprite
+                        id={activeMech?.id || 'gloves'}
+                        size={52}
+                      />
+                    </Stack.Item>
+                    <Stack.Item>
+                      <Icon name="arrow-right" color="label" />
+                    </Stack.Item>
+                    <Stack.Item>
+                      <DmIcon
+                        icon="icons/obj/fluff/gym_equipment.dmi"
+                        icon_state="punchingbag"
+                        width="52px"
+                        height="52px"
+                        fallback={
+                          <Icon name="bullseye" color="average" size={2} />
+                        }
+                      />
+                    </Stack.Item>
+                  </Stack>
+                </Stack.Item>
+                <Stack.Item>
+                  <Box color="label" fontSize="11px" textAlign="center">
+                    {activeMech?.name || 'Training manipulator'}
+                  </Box>
+                  <Box color="average" fontSize="11px" textAlign="center">
+                    Target: Chappy
+                  </Box>
+                </Stack.Item>
+              </Stack>
             </Stack.Item>
             <Stack.Item grow>
               <Box fontSize="26px" bold>
                 {format(balance)}
               </Box>
               <Box color="label">Punches · {format(per_second)}/sec</Box>
-              <Box color="average">Reactor cores: {format(cores)}</Box>
+              <Stack align="center">
+                <Stack.Item>
+                  <SuperMatterSprite />
+                </Stack.Item>
+                <Stack.Item grow>
+                  <Box color="average">{formatCores(cores)}</Box>
+                </Stack.Item>
+              </Stack>
               <Box color="good">
                 Account Doubloons: {format(account_doubloons ?? 0)}
               </Box>
@@ -198,13 +311,22 @@ export function NtosChappyPuncher() {
           )}
           {balance >= balance_cap && (
             <Box color="average">
-              Wallet full. Spend punches to resume production.
+              Simulation credit limit reached. Requisition equipment to resume
+              production.
+            </Box>
+          )}
+          {!challenge && tab !== 'Prestige' && prestige_rank < max_rank && (
+            <Box mt={1}>
+              <Box color="label">Super Matter Core synthesis</Box>
+              <ProgressBar value={Math.min(1, run_earned / prestige_target)}>
+                {format(run_earned)} / {format(prestige_target)}
+              </ProgressBar>
             </Box>
           )}
           {!!challenge && (
             <Box mt={1}>
               <Box color="average">
-                Challenge: {challenge.name} · Normal run paused
+                Drill: {challenge.name} · Main simulation paused
               </Box>
               <ProgressBar value={Math.min(1, run_earned / challenge.goal)}>
                 {format(run_earned)} / {format(challenge.goal)}
@@ -228,9 +350,9 @@ export function NtosChappyPuncher() {
             </Tabs.Tab>
           ))}
         </Tabs>
-        {tab === 'Training' && (
+        {tab === 'Robotics' && (
           <Section
-            title="Mech bay"
+            title="Cargo requisitions · Robotics"
             buttons={(['1', '5', 'max'] as const).map((amount) => (
               <Button
                 key={amount}
@@ -242,7 +364,7 @@ export function NtosChappyPuncher() {
             ))}
           >
             <Box color="label" mb={1}>
-              Buy up to the selected quantity, as affordable.
+              Requisition the selected quantity with simulated punches.
             </Box>
             <Stack vertical>
               {upgrades.map((upgrade) => {
@@ -256,6 +378,9 @@ export function NtosChappyPuncher() {
                 return (
                   <Stack.Item key={upgrade.id}>
                     <Stack align="center">
+                      <Stack.Item>
+                        <EquipmentSprite id={upgrade.id} />
+                      </Stack.Item>
                       <Stack.Item grow>
                         <Box bold>{upgrade.name}</Box>
                         <Box color="label">
@@ -296,14 +421,14 @@ export function NtosChappyPuncher() {
         )}
         {tab === 'Prestige' && (
           <>
-            <Section title="Reactor rebirth">
+            <Section title="Super Matter Core synthesis">
               <Box bold>
                 Prestige rank {prestige_rank}/{max_rank}
               </Box>
               <Box color="label" mb={1}>
                 +{prestige_rank * 5}% base output in normal training (rounded
-                down). Earn one reactor core per {format(prestige_target)}{' '}
-                generated punches.
+                down). Synthesize one Super Matter Core per{' '}
+                {format(prestige_target)} generated punches.
               </Box>
               <ProgressBar value={Math.min(1, run_earned / prestige_target)}>
                 {format(run_earned)} / {format(prestige_target)}
@@ -311,10 +436,16 @@ export function NtosChappyPuncher() {
               <Box color="good" bold mt={1}>
                 {doubloons_per_prestige} account Doubloons per prestige
               </Box>
-              <Box my={1}>
-                Rebirth resets your balance and equipment. Keep cores, perks,
-                records and completed challenges.
-              </Box>
+              <Stack align="center" mt={1}>
+                <Stack.Item>
+                  <SuperMatterSprite size={44} />
+                </Stack.Item>
+                <Stack.Item grow>
+                  Recycling the simulation resets your balance and equipment.
+                  Keep Super Matter Cores, R&D upgrades, records and completed
+                  drills.
+                </Stack.Item>
+              </Stack>
               <Button.Confirm
                 fluid
                 color="average"
@@ -323,24 +454,29 @@ export function NtosChappyPuncher() {
                 content={
                   prestige_reward
                     ? 'Prestige for ' +
-                      prestige_reward +
-                      ' cores + ' +
+                      formatCores(prestige_reward) +
+                      ' + ' +
                       doubloons_per_prestige +
                       ' Doubloons'
                     : 'Prestige unavailable'
                 }
-                confirmContent="Reset normal training?"
+                confirmContent="Recycle the main simulation?"
                 onClick={() => act('prestige')}
               />
               {!!challenge && (
                 <Box color="label">Return to normal training to prestige.</Box>
               )}
             </Section>
-            <Section title={'Permanent upgrades · ' + format(cores) + ' cores'}>
+            <Section
+              title={'NT research & development · ' + formatCores(cores)}
+            >
               <Stack vertical>
                 {perks.map((perk) => (
                   <Stack.Item key={perk.id}>
                     <Stack align="center">
+                      <Stack.Item>
+                        <StationSprite id={perk.id} />
+                      </Stack.Item>
                       <Stack.Item grow>
                         <Box bold>
                           {perk.name} ({perk.level}/{perk.max_level})
@@ -350,6 +486,7 @@ export function NtosChappyPuncher() {
                       <Stack.Item>
                         <Button
                           disabled={
+                            !!saving ||
                             !!challenge ||
                             perk.level >= perk.max_level ||
                             cores < perk.cost
@@ -358,7 +495,7 @@ export function NtosChappyPuncher() {
                         >
                           {perk.level >= perk.max_level
                             ? 'MAX'
-                            : perk.cost + ' cores'}
+                            : formatCores(perk.cost)}
                         </Button>
                       </Stack.Item>
                     </Stack>
@@ -366,26 +503,33 @@ export function NtosChappyPuncher() {
                 ))}
               </Stack>
               <Box color="label" mt={1}>
-                Permanent upgrades are disabled during challenges.
+                R&D upgrades are disabled during certification drills.
               </Box>
             </Section>
           </>
         )}
-        {tab === 'Challenges' && (
-          <Section title="Pilot certification trials">
+        {tab === 'Drills' && (
+          <Section title="CentCom certification drills">
             <Box color="label" mb={1}>
               Start a separate training run with special restrictions and earn a
-              one-time reactor core reward. Your normal run is paused and
-              restored on completion or abandonment.
+              one-time Super Matter Core reward. Your main simulation is paused
+              and restored on completion or abandonment.
             </Box>
             {challenge ? (
               <Section title={challenge.name}>
-                <Box>{challenge.description}</Box>
-                <Box my={1}>Reward: {challenge.reward} cores</Box>
+                <Stack align="center">
+                  <Stack.Item>
+                    <StationSprite id={challenge.id} />
+                  </Stack.Item>
+                  <Stack.Item grow>
+                    <Box>{challenge.description}</Box>
+                    <Box my={1}>Reward: {formatCores(challenge.reward)}</Box>
+                  </Stack.Item>
+                </Stack>
                 <Button
                   fluid
                   color="good"
-                  disabled={run_earned < challenge.goal}
+                  disabled={!!saving || run_earned < challenge.goal}
                   icon="check"
                   onClick={() => act('claim_challenge')}
                 >
@@ -394,24 +538,33 @@ export function NtosChappyPuncher() {
                 <Button.Confirm
                   fluid
                   color="bad"
-                  content="Abandon challenge"
-                  confirmContent="Discard challenge progress?"
+                  disabled={!!saving}
+                  content="Abort drill"
+                  confirmContent="Discard drill progress?"
                   onClick={() => act('abandon_challenge')}
                 />
               </Section>
             ) : (
               challenges.map((entry) => (
                 <Section key={entry.id} title={entry.name}>
-                  <Box>{entry.description}</Box>
-                  <Box color="label" my={1}>
-                    Generate {format(entry.goal)} punches · {entry.reward} cores
-                  </Box>
+                  <Stack align="center">
+                    <Stack.Item>
+                      <StationSprite id={entry.id} />
+                    </Stack.Item>
+                    <Stack.Item grow>
+                      <Box>{entry.description}</Box>
+                      <Box color="label" my={1}>
+                        Generate {format(entry.goal)} punches ·{' '}
+                        {formatCores(entry.reward)}
+                      </Box>
+                    </Stack.Item>
+                  </Stack>
                   <Button.Confirm
                     fluid
-                    disabled={!entry.can_start}
+                    disabled={!!saving || !entry.can_start}
                     color={entry.completed ? 'good' : undefined}
-                    content={entry.completed ? 'Completed' : 'Begin trial'}
-                    confirmContent="Pause normal training?"
+                    content={entry.completed ? 'Certified' : 'Begin drill'}
+                    confirmContent="Pause the main simulation?"
                     onClick={() =>
                       act('start_challenge', { challenge: entry.id })
                     }
@@ -423,7 +576,7 @@ export function NtosChappyPuncher() {
         )}
         {tab === 'Records' && (
           <>
-            <Section title="Pilot records">
+            <Section title="NT personnel training records">
               <Box>
                 Lifetime punches generated: {format(lifetime_earned)}
                 {lifetime_earned >= stat_cap ? '+' : ''}
@@ -445,7 +598,7 @@ export function NtosChappyPuncher() {
             </Section>
             <Section
               title={
-                'Achievements · ' +
+                'CentCom commendations · ' +
                 achievements.filter((entry) => entry.unlocked).length +
                 '/' +
                 achievements.length
@@ -473,10 +626,9 @@ export function NtosChappyPuncher() {
           </>
         )}
         <Box color="label" fontSize="11px">
-          Progress autosaves to the database per account and character slot.
-          Automation runs only on a powered PDA you possess while connected
-          during a round. Offline time gives no punches. Prestige awards account
-          Doubloons.
+          Training records are saved to your character slot in the NT database.
+          Keep the powered PDA on your person during a shift to run automation.
+          Offline time gives no punches. Prestige awards account Doubloons.
         </Box>
       </NtosWindow.Content>
     </NtosWindow>
