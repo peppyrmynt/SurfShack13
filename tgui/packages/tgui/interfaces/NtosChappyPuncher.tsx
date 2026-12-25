@@ -65,6 +65,12 @@ type Data = {
   balance: number;
   balance_cap: number;
   per_click: number;
+  gaming_level: string;
+  gaming_bonus: number;
+  saving: BooleanLike;
+  doubloons_per_prestige: number;
+  account_doubloons?: number;
+  pending_doubloons: number;
   per_second: number;
   can_punch: BooleanLike;
   run_earned: number;
@@ -100,6 +106,12 @@ export function NtosChappyPuncher() {
     balance,
     balance_cap,
     per_click,
+    gaming_level,
+    gaming_bonus,
+    saving,
+    doubloons_per_prestige,
+    account_doubloons,
+    pending_doubloons,
     per_second,
     can_punch,
     run_earned,
@@ -157,6 +169,12 @@ export function NtosChappyPuncher() {
               </Box>
               <Box color="label">Punches · {format(per_second)}/sec</Box>
               <Box color="average">Reactor cores: {format(cores)}</Box>
+              <Box color="good">
+                Account Doubloons: {format(account_doubloons ?? 0)}
+              </Box>
+              <Box color="label">
+                Gaming: {gaming_level} · +{gaming_bonus}/click
+              </Box>
             </Stack.Item>
           </Stack>
           <Button
@@ -164,13 +182,20 @@ export function NtosChappyPuncher() {
             mt={2}
             fontSize="18px"
             icon="hand-fist"
-            disabled={!can_punch || balance >= balance_cap}
+            disabled={!!saving || !can_punch || balance >= balance_cap}
             onClick={() => act('punch')}
           >
             {can_punch
               ? 'Punch Chappy (+' + format(per_click) + ')'
               : 'Manual controls disabled'}
           </Button>
+          {!!saving && <Box color="label">Saving progress...</Box>}
+          {!!pending_doubloons && (
+            <NoticeBox>
+              {format(pending_doubloons)} Doubloons pending database
+              confirmation. Saving will retry automatically.
+            </NoticeBox>
+          )}
           {balance >= balance_cap && (
             <Box color="average">
               Wallet full. Spend punches to resume production.
@@ -242,7 +267,12 @@ export function NtosChappyPuncher() {
                       <Stack.Item>
                         <Button
                           icon="cart-plus"
-                          disabled={!upgrade.allowed || maxed || !quote.count}
+                          disabled={
+                            !!saving ||
+                            !upgrade.allowed ||
+                            maxed ||
+                            !quote.count
+                          }
                           onClick={() =>
                             act('buy', { upgrade: upgrade.id, quantity })
                           }
@@ -278,6 +308,9 @@ export function NtosChappyPuncher() {
               <ProgressBar value={Math.min(1, run_earned / prestige_target)}>
                 {format(run_earned)} / {format(prestige_target)}
               </ProgressBar>
+              <Box color="good" bold mt={1}>
+                {doubloons_per_prestige} account Doubloons per prestige
+              </Box>
               <Box my={1}>
                 Rebirth resets your balance and equipment. Keep cores, perks,
                 records and completed challenges.
@@ -286,10 +319,14 @@ export function NtosChappyPuncher() {
                 fluid
                 color="average"
                 icon="rotate"
-                disabled={!prestige_reward || !!challenge}
+                disabled={!!saving || !prestige_reward || !!challenge}
                 content={
                   prestige_reward
-                    ? 'Prestige for ' + prestige_reward + ' cores'
+                    ? 'Prestige for ' +
+                      prestige_reward +
+                      ' cores + ' +
+                      doubloons_per_prestige +
+                      ' Doubloons'
                     : 'Prestige unavailable'
                 }
                 confirmContent="Reset normal training?"
@@ -436,9 +473,10 @@ export function NtosChappyPuncher() {
           </>
         )}
         <Box color="label" fontSize="11px">
-          Progress autosaves per account and character slot. Up to 8 hours of
-          idle production per absence. Simulated punches and cores have no
-          effect on station items or credits.
+          Progress autosaves to the database per account and character slot.
+          Automation runs only on a powered PDA you possess while connected
+          during a round. Offline time gives no punches. Prestige awards account
+          Doubloons.
         </Box>
       </NtosWindow.Content>
     </NtosWindow>

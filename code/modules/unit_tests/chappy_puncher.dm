@@ -1,21 +1,14 @@
-/datum/unit_test/chappy_puncher
-	var/test_save_path
-
-/datum/unit_test/chappy_puncher/Destroy()
-	if(test_save_path)
-		fdel(test_save_path)
-	return ..()
-
 /datum/unit_test/chappy_puncher/Run()
 	// Account and slot must both be part of the save identity.
 	TEST_ASSERT_NOTEQUAL(chappy_puncher_save_path("testaccount", 1), chappy_puncher_save_path("testaccount", 2), "Slots must be separate")
 	TEST_ASSERT_NOTEQUAL(chappy_puncher_save_path("testaccount", 1), chappy_puncher_save_path("anotheraccount", 1), "Accounts must be separate")
 	TEST_ASSERT_NULL(chappy_puncher_save_path("../invalid", 1), "Reject invalid account paths")
 	TEST_ASSERT_NULL(chappy_puncher_save_path("testaccount", 1.5), "Reject invalid slots")
+	TEST_ASSERT_NULL(chappy_puncher_save_path("test'; DROP TABLE player;--", 1), "Reject SQL metacharacters in account identifiers")
+	TEST_ASSERT_NULL(chappy_puncher_save_path("testaccount", "1 OR 1=1"), "Reject nonnumeric slots")
 	TEST_ASSERT_EQUAL(chappy_puncher_save_path("testaccount", 1), "data/player_saves/t/testaccount/crate_tycoon_1.sav", "Existing prototype saves must remain accessible")
 
-	test_save_path = "data/chappy_puncher_test_[random_nukecode()].sav"
-	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile, test_save_path)
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
 	TEST_ASSERT(profile.loaded, "New save should be playable")
 	TEST_ASSERT_EQUAL(profile.balance, 0, "Fresh profile has no punches")
 	TEST_ASSERT_EQUAL(profile.click_value(), 1, "Fresh profile earns one punch per click")
@@ -37,47 +30,33 @@
 	TEST_ASSERT_EQUAL(profile.passive_rate(), 1, "A Ripley rig produces one punch per second")
 	TEST_ASSERT_EQUAL(profile.upgrade_cost("loader"), 300, "The next level should cost more")
 
-	// Cross a timestamp digit boundary and only count time once.
-	profile.last_update = "1799999990"
-	profile.accrue("1800000010")
-	TEST_ASSERT_EQUAL(profile.balance, 45, "Elapsed time must be counted once")
-	profile.accrue("1800000010")
-	TEST_ASSERT_EQUAL(profile.balance, 45, "Elapsed time must be counted once")
-	profile.accrue("1800000000")
-	TEST_ASSERT_EQUAL(profile.balance, 45, "Clock regressions cannot generate punches")
-	profile.accrue("1800100000")
-	TEST_ASSERT_EQUAL(profile.balance, 28845, "Idle production is capped at eight hours")
-
-	// Write and reload the real savefile format, as happens at a round restart.
-	TEST_ASSERT(profile.save_profile(), "Dirty profile was not saved")
-	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile, test_save_path)
-	TEST_ASSERT(reloaded.loaded, "Saved profile did not load")
-	TEST_ASSERT_EQUAL(reloaded.balance, profile.balance, "Balance must survive reload")
-	TEST_ASSERT_EQUAL(reloaded.levels["loader"], 1, "Upgrade levels must survive reload")
-	TEST_ASSERT_EQUAL(reloaded.last_update, profile.last_update, "Last production time must survive reload")
-	reloaded.accrue("1800100005")
-	TEST_ASSERT_EQUAL(reloaded.balance, 28850, "Passive earnings must continue from the last checkpoint")
-
+	// Only live processing ticks advance production. No timestamp is persisted.
+	TEST_ASSERT(profile.produce(2), "A powered PDA tick produces two seconds of punches")
+	TEST_ASSERT_EQUAL(profile.balance, 27, "Production matches the simulated tick")
+	profile.produce(10000)
+	TEST_ASSERT_EQUAL(profile.balance, 32, "Large tick durations cannot grant offline production")
+	var/snapshot = profile.serialize_profile()
+	TEST_ASSERT(length(snapshot) <= 4096, "Profile must fit the bounded SQL row")
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(snapshot)), "SQL profile snapshot must reload")
+	TEST_ASSERT_EQUAL(reloaded.balance, profile.balance, "Balance survives reload without offline gain")
+	TEST_ASSERT_EQUAL(reloaded.levels["loader"], 1, "Upgrade levels survive reload")
+	TEST_ASSERT_EQUAL(reloaded.production_remainder, 0, "No offline production remainder survives")
+	TEST_ASSERT_EQUAL(reloaded.click_value(SKILL_LEVEL_LEGENDARY), 7, "Legendary gaming adds six manual punches")
+	TEST_ASSERT_EQUAL(reloaded.passive_rate(), 1, "Gaming does not multiply automation")
+	reloaded.saving = TRUE
+	TEST_ASSERT(!reloaded.produce(2), "Cannot mutate a snapshot while it is being saved")
+	TEST_ASSERT(!reloaded.punch_chappy(), "Cannot punch while saving")
+	reloaded.saving = FALSE
 	reloaded.balance = 10000000
-	reloaded.accrue("1800100015")
+	reloaded.produce(2)
 	TEST_ASSERT_EQUAL(reloaded.balance, 10000000, "Punches must stay inside the numeric cap")
 	reloaded.levels["loader"] = 30
 	TEST_ASSERT(!reloaded.buy_upgrade("loader"), "Cannot purchase an upgrade above the level cap")
 	TEST_ASSERT_EQUAL(reloaded.levels["loader"], 30, "Maxed level must stay unchanged")
 
-/datum/unit_test/chappy_puncher_progression
-	var/test_save_path
-
-/datum/unit_test/chappy_puncher_progression/Destroy()
-	if(test_save_path)
-		fdel(test_save_path)
-	return ..()
-
 /datum/unit_test/chappy_puncher_progression/Run()
-	test_save_path = "data/chappy_puncher_progression_test_[random_nukecode()].sav"
-	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile, test_save_path)
-	// Pin timestamps whenever a test needs an exact balance independent of wall time.
-	profile.last_update = "2147483647"
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
 	// Bulk buying uses the full escalating price, not the price of the first level.
 	profile.gain(1000)
 	TEST_ASSERT(!profile.buy_upgrade("gloves", "999"), "Unknown bulk quantity must be rejected")
@@ -99,6 +78,9 @@
 	TEST_ASSERT_EQUAL(profile.levels["loader"], 0, "Prestige resets automation")
 	TEST_ASSERT_EQUAL(profile.lifetime_earned, 500000, "Prestige preserves lifetime stats")
 	TEST_ASSERT_EQUAL(profile.prestige_rank, 1, "Prestige increases rank")
+	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 100, "One prestige earns exactly 100 Doubloons even when it yields two cores")
+	profile.paid_rank = 1
+	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 0, "The paid rank prevents repeated settlement")
 	TEST_ASSERT("prestige" in profile.achievements, "Prestige grants achievement")
 
 	COOLDOWN_RESET(profile, action_cooldown)
@@ -108,7 +90,6 @@
 	profile.gain(1000)
 	COOLDOWN_RESET(profile, action_cooldown)
 	TEST_ASSERT(profile.buy_upgrade("loader"), "Build automation in normal run")
-	profile.last_update = "2147483647"
 	var/normal_balance = profile.balance
 	var/normal_earned = profile.run_earned
 
@@ -127,11 +108,10 @@
 	TEST_ASSERT(profile.buy_upgrade("loader"), "Seed is enough for first automation rig")
 
 	// Reload an active challenge from its actual checkpoint.
-	profile.last_update = "2147483647"
 	profile.gain(25000)
-	TEST_ASSERT(profile.save_profile(), "Save active challenge")
-	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile, test_save_path)
-	TEST_ASSERT(reloaded.loaded, "Active challenge save must load")
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Active challenge SQL snapshot must load")
+	TEST_ASSERT_EQUAL(reloaded.click_value(SKILL_LEVEL_LEGENDARY), 0, "Gaming cannot bypass disabled manual controls")
 	TEST_ASSERT_EQUAL(reloaded.challenge_id, "autopilot", "Challenge mode persists")
 	TEST_ASSERT_EQUAL(reloaded.run_earned, 25000, "Challenge earnings persist")
 	TEST_ASSERT_EQUAL(reloaded.perk_levels["actuators"], 1, "Permanent perks persist")
@@ -146,8 +126,8 @@
 	COOLDOWN_RESET(reloaded, action_cooldown)
 	TEST_ASSERT(!reloaded.start_challenge("autopilot"), "Completed challenge cannot be farmed")
 	TEST_ASSERT(!reloaded.finish_challenge(TRUE), "Cannot claim twice")
-	reloaded.last_update = "2147483647"
 	TEST_ASSERT(reloaded.start_challenge("bare_fists"), "Start manual-only trial")
+	TEST_ASSERT_EQUAL(reloaded.click_value(SKILL_LEVEL_LEGENDARY), 1, "Gaming bonus cannot bypass challenge restrictions")
 	COOLDOWN_RESET(reloaded, action_cooldown)
 	reloaded.gain(1000)
 	TEST_ASSERT(!reloaded.buy_upgrade("loader"), "No automation in manual-only trial")
@@ -157,7 +137,6 @@
 	TEST_ASSERT_EQUAL(reloaded.cores, 3, "No reward for abandoning")
 
 	COOLDOWN_RESET(reloaded, action_cooldown)
-	reloaded.last_update = "2147483647"
 	TEST_ASSERT(reloaded.start_challenge("low_power"), "Start power-limited trial")
 	TEST_ASSERT_EQUAL(reloaded.upgrade_cost("loader"), 150, "Power-limited equipment costs double")
 	reloaded.levels["conveyor"] = 1
@@ -165,7 +144,6 @@
 	COOLDOWN_RESET(reloaded, action_cooldown)
 	TEST_ASSERT(reloaded.finish_challenge(FALSE), "Return from power-limited trial")
 	COOLDOWN_RESET(reloaded, action_cooldown)
-	reloaded.last_update = "2147483647"
 	TEST_ASSERT(reloaded.start_challenge("limited_taps"), "Start limited-controls trial")
 	reloaded.run_clicks = 99
 	COOLDOWN_RESET(reloaded, action_cooldown)
@@ -176,12 +154,94 @@
 	TEST_ASSERT(reloaded.finish_challenge(FALSE), "Return from limited-controls trial")
 
 	// Verify the old save format upgrades in place without losing equipment.
-	var/savefile/legacy_file = new(test_save_path)
 	var/list/legacy = list("version" = 1, "balance" = 100, "levels" = list("loader" = 2), "last_update" = "1800100000")
-	WRITE_FILE(legacy_file["profile"], legacy)
-	var/datum/chappy_puncher_profile/migrated = allocate(/datum/chappy_puncher_profile, test_save_path)
-	TEST_ASSERT(migrated.loaded, "Version one saves must remain playable")
+	var/datum/chappy_puncher_profile/migrated = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(migrated.load_saved_data(legacy), "Version one saves must remain playable")
 	TEST_ASSERT_EQUAL(migrated.balance, 100, "Migration retains wallet")
 	TEST_ASSERT_EQUAL(migrated.levels["loader"], 2, "Migration retains equipment")
 	TEST_ASSERT_EQUAL(migrated.run_earned, 475, "Migration reconstructs known historical earnings")
 	TEST_ASSERT(migrated.dirty, "Migrated profile should be checkpointed")
+
+/// Runtime database test; writes only a synthetic account in the disposable CI database.
+/datum/unit_test/chappy_puncher_database
+	var/test_ckey
+	var/owns_test_account = FALSE
+
+/datum/unit_test/chappy_puncher_database/Run()
+	if(!(CONFIG_GET(string/feedback_database) in list("tg_ci", "tg_ci_prefixed")))
+		return
+	TEST_ASSERT(SSdbcore.IsConnected(), "CI database must be available")
+	test_ckey = "chappytest[random_nukecode()][random_nukecode()]"
+	var/datum/db_query/query = SSdbcore.NewQuery(
+		"INSERT INTO [format_table_name("player")] (ckey, firstseen, lastseen, ip, computerid, metacoins) VALUES (:ckey, NOW(), NOW(), 0, '0', 0)",
+		list("ckey" = test_ckey),
+	)
+	owns_test_account = query.Execute()
+	qdel(query)
+	TEST_ASSERT(owns_test_account, "Create isolated CI wallet")
+
+	// Run assertions in a helper so early assertion failures still clean up.
+	check_database_profiles()
+
+	// Only remove the exact synthetic account that this test inserted.
+	query = SSdbcore.NewQuery(
+		"DELETE FROM [format_table_name("chappy_puncher")] WHERE ckey = :ckey",
+		list("ckey" = test_ckey),
+	)
+	query.Execute()
+	qdel(query)
+	query = SSdbcore.NewQuery(
+		"DELETE FROM [format_table_name("player")] WHERE ckey = :ckey",
+		list("ckey" = test_ckey),
+	)
+	query.Execute()
+	qdel(query)
+
+/datum/unit_test/chappy_puncher_database/proc/check_database_profiles()
+	var/datum/chappy_puncher_profile/first = allocate(/datum/chappy_puncher_profile)
+	first.account_ckey = test_ckey
+	first.account_slot = 1
+	TEST_ASSERT(first.load_database(), "Create a database-backed profile")
+	var/datum/chappy_puncher_profile/stale = allocate(/datum/chappy_puncher_profile)
+	stale.account_ckey = test_ckey
+	stale.account_slot = 1
+	TEST_ASSERT(stale.load_database(), "Load the same revision into a second profile")
+
+	first.gain(500000)
+	TEST_ASSERT(first.prestige(), "Prestige commits the profile and account wallet")
+	TEST_ASSERT_EQUAL(first.pending_doubloons(), 0, "Prestige payment is confirmed")
+	TEST_ASSERT_EQUAL(first.paid_rank, 1, "Persisted paid rank advances once")
+	stale.gain(500000)
+	stale.prestige()
+	TEST_ASSERT(!stale.loaded, "A stale revision must be rejected, not overwrite or pay again")
+	TEST_ASSERT(stale.load_database(), "Reload the authoritative database profile")
+	TEST_ASSERT_EQUAL(stale.prestige_rank, 1, "No duplicate prestige was committed")
+	TEST_ASSERT_EQUAL(stale.paid_rank, 1, "No duplicate payout was committed")
+
+	var/datum/chappy_puncher_profile/second_slot = allocate(/datum/chappy_puncher_profile)
+	second_slot.account_ckey = test_ckey
+	second_slot.account_slot = 2
+	TEST_ASSERT(second_slot.load_database(), "Open another character slot")
+	TEST_ASSERT_EQUAL(second_slot.prestige_rank, 0, "Character slots have independent profiles")
+
+	var/datum/db_query/query = SSdbcore.NewQuery(
+		"SELECT metacoins FROM [format_table_name("player")] WHERE ckey = :ckey",
+		list("ckey" = test_ckey),
+	)
+	var/coins = -1
+	if(query.Execute() && query.NextRow())
+		coins = text2num("[query.item[1]]")
+	qdel(query)
+	TEST_ASSERT_EQUAL(coins, 100, "Only one 100-Doubloon payout, independent of awarded cores")
+
+	second_slot.gain(250000)
+	TEST_ASSERT(second_slot.prestige(), "Another slot can earn its own payout")
+	query = SSdbcore.NewQuery(
+		"SELECT metacoins FROM [format_table_name("player")] WHERE ckey = :ckey",
+		list("ckey" = test_ckey),
+	)
+	coins = -1
+	if(query.Execute() && query.NextRow())
+		coins = text2num("[query.item[1]]")
+	qdel(query)
+	TEST_ASSERT_EQUAL(coins, 200, "Both slots pay into the same authenticated account wallet")

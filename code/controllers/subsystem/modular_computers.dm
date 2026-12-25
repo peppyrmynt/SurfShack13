@@ -29,7 +29,7 @@ SUBSYSTEM_DEF(modular_computers)
 	///When will the next coupon drop?
 	var/next_discount = 0
 
-	/// Shared Chappy Puncher profiles, keyed by account/character-slot save path.
+	/// Shared Chappy Puncher database profiles, keyed by authenticated account/character slot.
 	var/list/datum/chappy_puncher_profile/chappy_puncher_profiles = list()
 
 /datum/controller/subsystem/modular_computers/Initialize()
@@ -43,7 +43,7 @@ SUBSYSTEM_DEF(modular_computers)
 		announce_coupon()
 
 /datum/controller/subsystem/modular_computers/Shutdown()
-	save_chappy_puncher_profiles()
+	save_chappy_puncher_profiles(TRUE)
 	return ..()
 
 ///Generate new coupon codes that can be redeemed with the Coupon Master App

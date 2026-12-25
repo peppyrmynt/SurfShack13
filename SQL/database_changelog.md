@@ -2,17 +2,34 @@ Any time you make a change to the schema files, remember to increment the databa
 
 Make sure to also update `DB_MAJOR_VERSION` and `DB_MINOR_VERSION`, which can be found in `code/__DEFINES/subsystem.dm`.
 
-The latest database version is 5.28; The query to update the schema revision table is:
+The latest database version is 5.29; The query to update the schema revision table is:
 
 ```sql
-INSERT INTO `schema_revision` (`major`, `minor`) VALUES (5, 28);
+INSERT INTO `schema_revision` (`major`, `minor`) VALUES (5, 29);
 ```
 or
 
 ```sql
-INSERT INTO `SS13_schema_revision` (`major`, `minor`) VALUES (5, 28);
+INSERT INTO `SS13_schema_revision` (`major`, `minor`) VALUES (5, 29);
 ```
 In any query remember to add a prefix to the table names if you use one.
+-----------------------------------------------------
+Version 5.29, 25 December 2026, Surf Shack
+Add one bounded Chappy Puncher profile per account and character slot. A revision and paid-rank marker ensure the profile and Doubloon payout can be committed atomically. No click history is stored.
+
+```sql
+CREATE TABLE IF NOT EXISTS `chappy_puncher` (
+  `ckey` VARCHAR(32) NOT NULL,
+  `character_slot` TINYINT UNSIGNED NOT NULL,
+  `profile_data` VARCHAR(4096) NOT NULL,
+  `revision` INT UNSIGNED NOT NULL DEFAULT 0,
+  `paid_rank` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (`ckey`, `character_slot`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+```
+
+For prefixed installations, use the configured prefix on the new table and ensure the existing player table has the Surf Shack `metacoins` column (now included in the prefixed fresh schema).
+
 -----------------------------------------------------
 Version 5.28, 1 November 2024, by Ghommie
 Added `fish_progress` as the first 'progress' subtype of 'datum/award/scores'
