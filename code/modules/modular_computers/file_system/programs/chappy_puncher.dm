@@ -114,7 +114,7 @@
 	// Only known button actions can produce the local console typing sound.
 	if(action in list("button_sound", "punch", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge"))
 		if(COOLDOWN_FINISHED(profile, typing_cooldown))
-			COOLDOWN_START(profile, typing_cooldown, 0.2 SECONDS)
+			COOLDOWN_START(profile, typing_cooldown, 0.1 SECONDS)
 			ui.user.playsound_local(get_turf(computer), SFX_TERMINAL_TYPE, 25, FALSE)
 	if(profile.saving)
 		return FALSE
@@ -348,7 +348,7 @@
 /datum/chappy_puncher_profile/proc/punch_chappy(gaming_level = SKILL_LEVEL_NONE)
 	if(!loaded || saving || !can_punch() || !COOLDOWN_FINISHED(src, action_cooldown))
 		return FALSE
-	COOLDOWN_START(src, action_cooldown, 0.2 SECONDS)
+	COOLDOWN_START(src, action_cooldown, 0.1 SECONDS)
 	if(balance >= CHAPPY_PUNCHER_MAX_BALANCE)
 		return FALSE
 	var/value = click_value(gaming_level)
@@ -910,6 +910,7 @@
 #undef CHAPPY_PUNCHER_SAVE_VERSION
 #undef CHAPPY_PUNCHER_MAX_STAT
 #undef CHAPPY_PUNCHER_PRESTIGE_TARGET
+#undef CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT
 #undef CHAPPY_PUNCHER_MAX_RANK
 #undef CHAPPY_PUNCHER_MAX_CORES
 #undef CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS

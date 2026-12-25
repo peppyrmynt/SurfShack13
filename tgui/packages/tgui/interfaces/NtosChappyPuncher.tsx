@@ -223,19 +223,23 @@ export function NtosChappyPuncher() {
   useEffect(() => () => clearInterval(punchTimer.current), []);
   const punch = () => {
     // The in-world gym equipment animation has 11 frames, each 1 decisecond.
-    clearInterval(punchTimer.current);
+    act('punch');
+    // Rapid punches must not keep restarting the first animation frame.
+    if (punchTimer.current !== undefined) {
+      return;
+    }
     setPunchFrame(1);
     let frame = 1;
     punchTimer.current = setInterval(() => {
       frame++;
       if (frame > 11) {
         clearInterval(punchTimer.current);
+        punchTimer.current = undefined;
         setPunchFrame(0);
       } else {
         setPunchFrame(frame);
       }
     }, 100);
-    act('punch');
   };
   const {
     available,
@@ -380,7 +384,7 @@ export function NtosChappyPuncher() {
           <Box color="label" mt={1}>
             Manual punches this shift:{' '}
             {format(manual_click_limit - manual_clicks_remaining)}/
-            {format(manual_click_limit)}
+            {format(manual_click_limit)} · Max 10/sec
           </Box>
           {manual_clicks_remaining === 0 && (
             <NoticeBox>
