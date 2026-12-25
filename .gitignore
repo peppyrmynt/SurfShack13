@@ -277,3 +277,4 @@ Debug
 /config/voicechat-relay.json
 /voicechat.log
 /byond_node.sock
+/byond_node.sock.auth*

@@ -30,14 +30,14 @@
 	var/client/C = userCode_client_map[userCode]
 	var/list/join_options = pending_joins[userCode]
 	pending_joins.Remove(userCode)
-	if(!C || !istext(session_id) || !istext(public_url) || findtext(public_url, "https://") != 1)
+	if(!C || !istext(session_id) || length(session_id) != 64 || !istext(public_url) || findtext(public_url, "https://") != 1)
 		return
 	// Fragment keeps the bearer token out of web-server request logs and Referrer headers.
 	var/web_link = "[public_url]/voicechat.html#sessionId=[session_id]"
 	if(join_options["listen_only"])
 		web_link += "&listenOnly=1"
 	if(join_options["external"])
-		C << browse("<html><h4>[html_encode(web_link)]</h4><p>Paste into a browser that supports WebRTC.</p></html>", "window=voicechat_help")
+		C << browse("<html><h3>Private voice link</h3><p>Copy this link into your browser within two minutes. It works once. Do not share it.</p><p style='word-break:break-all'>[html_encode(web_link)]</p></html>", "window=voicechat_help")
 	else
 		C << link(web_link)
 

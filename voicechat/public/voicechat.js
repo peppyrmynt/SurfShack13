@@ -30,7 +30,7 @@ let lastActiveTime = 0;
 let isDeafened = false;
 let isManuallyMuted = false;
 let mutedBeforeDeafen = false;
-let micError = null; // shown instead of "connected" while we have no microphone
+let micError = null;
 let micRequestId = 0; // discard permission requests that resolve after switching to listening mode
 let isMicTesting = false;
 let previousDeafenedState = false;
@@ -41,130 +41,174 @@ let volumeThreshold = DEFAULT_VOLUME_THRESHOLD;
 let sinkId = null; // Output device ID
 let darkMode = true;
 
-// Link token stays in the fragment and is sent only over the same-origin WSS connection.
+// Consume the URL fragment once. A rotating reconnect credential lives only in this tab.
 const linkParams = new URLSearchParams(window.location.hash.slice(1));
-const sessionId = linkParams.get('sessionId');
+let sessionId = linkParams.get('sessionId');
 const joinWithoutMicrophone = linkParams.get('listenOnly') === '1';
-let ICE_SERVERS = [];
-function setIceServers(servers) {
-    if (Array.isArray(servers) && servers.length) ICE_SERVERS = servers;
+linkParams.delete('sessionId');
+if (window.location.hash) {
+    window.history.replaceState(null, '', window.location.pathname);
 }
+let ICE_SERVERS = [];
+let relayOnly = false;
+let micPending = false;
+let requestMicOnJoin = !joinWithoutMicrophone;
+let connectionState = 'connecting';
+let settingsOpen = false;
+const ui = id => document.getElementById(id);
+const reconnectWindow = 90000;
 
-// Tiny native WebSocket event adapter; no Socket.IO or npm runtime dependency.
 class VoiceSocket {
     constructor() {
         this.handlers = new Map();
         this.connected = false;
+        this.authenticated = false;
         this.stopped = false;
         this.retry = 1000;
+        this.retryTimer = null;
+        this.deadline = 0;
     }
     on(event, callback) { this.handlers.set(event, callback); }
     dispatch(event, data) { this.handlers.get(event)?.(data); }
     emit(event, data = {}) {
-        if (this.connected) this.ws.send(JSON.stringify({event, data}));
+        if (this.connected && !this.stopped && this.ws.readyState === WebSocket.OPEN) {
+            this.ws.send(JSON.stringify({event, data}));
+        }
     }
     connect() {
         if (this.stopped) return;
         const url = new URL('/ws', window.location.href);
         url.protocol = 'wss:';
-        this.ws = new WebSocket(url);
-        this.ws.onopen = () => {
+        const ws = this.ws = new WebSocket(url);
+        this.handshakeTimer = setTimeout(() => {
+            if (!this.authenticated && ws === this.ws) ws.close();
+        }, 12000);
+        ws.onopen = () => {
+            if (this.stopped) return ws.close();
             this.connected = true;
-            this.dispatch('connect');
+            this.emit('join', { sessionId });
         };
-        this.ws.onmessage = (event) => {
+        ws.onmessage = event => {
+            if (this.stopped || ws !== this.ws) return;
             try {
                 const message = JSON.parse(event.data);
-                if (message.event === 'ice_servers') this.retry = 1000;
                 this.dispatch(message.event, message.data);
-            } catch (error) { console.error('Invalid signaling message', error); }
+            } catch (error) { console.warn('Invalid voice message', error.name); }
         };
-        this.ws.onclose = (event) => {
-            this.connected = false;
-            if (event.code === 4001) this.stopped = true;
-            this.dispatch('disconnect', this.stopped ? 'io server disconnect' : 'network');
-            if (!this.stopped) {
-                setTimeout(() => this.connect(), this.retry);
-                this.retry = Math.min(this.retry * 2, 15000);
-            } else cleanupConnections();
+        ws.onclose = event => {
+            if (this.stopped || ws !== this.ws) return;
+            clearTimeout(this.handshakeTimer);
+            this.connected = this.authenticated = false;
+            if (event.code === 4001) {
+                this.stop(this.endMessage || 'Session closed. Use ProxChat → Join in BYOND.');
+                return;
+            }
+            if (!this.deadline) {
+                this.deadline = setTimeout(() => this.stop('Unable to reconnect. Use ProxChat → Join in BYOND.'), reconnectWindow);
+            }
+            this.dispatch('disconnect');
+            this.retryTimer = setTimeout(() => this.connect(), this.retry);
+            this.retry = Math.min(this.retry * 2, 15000);
         };
     }
+    stop(message) {
+        if (this.stopped) return;
+        if (this.authenticated) this.emit('disconnect_page');
+        this.stopped = true;
+        this.connected = this.authenticated = false;
+        clearTimeout(this.retryTimer);
+        clearTimeout(this.deadline);
+        clearTimeout(this.handshakeTimer);
+        sessionId = null;
+        ICE_SERVERS = [];
+        cleanupConnections();
+        this.ws?.close();
+        setConnection('disconnected', message);
+    }
+}
+
+function setConnection(state, message = '') {
+    connectionState = state;
+    const online = state === 'connected';
+    const names = { connecting: 'Connecting…', connected: 'Connected', reconnecting: 'Reconnecting…', disconnected: 'Disconnected' };
+    ui('connection').innerText = names[state];
+    ui('connection').dataset.state = state;
+    ui('controls').hidden = !online;
+    ui('room_summary').hidden = !online;
+    ui('cancel').hidden = !['connecting', 'reconnecting'].includes(state);
+    ui('enable_audio').hidden = true;
+    updateStatus(message);
+    toggleRoomStatus(false);
+    if (online) renderControls();
 }
 
 function toggleDarkMode() {
-	darkMode = !darkMode;
-	let root = document.documentElement.style;
-	//inb4 there is a way to just do it in css with templates or whatever
-	if(darkMode) {
-		root.setProperty('--background_mode', '#1a1a1a');
-		root.setProperty('--bg-light', '#585858');
-		root.setProperty('--bg-medium', '#404040');
-		root.setProperty('--font_color', '#ffffff');
-	} else {
-		root.setProperty('--background_mode', '#ffffff');
-		root.setProperty('--bg-light', '#ededed');
-		root.setProperty('--bg-medium', '#cfcfcf');
-		root.setProperty('--font_color', '#000');
-	}
+    darkMode = !darkMode;
+    document.documentElement.classList.toggle('light', !darkMode);
+    ui('dark_mode_toggle').innerText = darkMode ? 'Light mode' : 'Dark mode';
+    savePreference('theme', darkMode ? 'dark' : 'light');
 }
 
-// Utility Functions
-function toggleButton(buttonId, isActive) {
-    const button = document.getElementById(buttonId);
-    if (isActive) {
-        button.classList.remove('toggled');
-    } else {
-        button.classList.add('toggled');
-    }
-}
-
-function toggleRoomStatus(isConnected) {
-    const roomStatus = document.getElementById('room_status');
-    if (isConnected) {
-        roomStatus.src = 'fastclown.gif';
-        roomStatus.classList = 'active';
-    } else {
-        roomStatus.src = 'stopclown.png';
-        roomStatus.classList = '';
-    }
+function toggleRoomStatus(inRange) {
+    const animated = inRange && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const asset = animated ? 'fastclown.gif' : 'stopclown.png';
+    if (ui('room_status').getAttribute('src') !== asset) ui('room_status').src = asset;
+    ui('room_summary').innerText = inRange ? 'Voice in range' : 'No one in earshot';
 }
 
 function updateStatus(message) {
-    document.getElementById('status').innerText = message;
+    ui('status').innerText = message;
 }
 
-// Browsers can start audio suspended until the user clicks the page, which silently
-// kills both the outgoing mic (gain node) and voice activity detection.
+function renderControls() {
+    const hasMic = rawMicTrack?.readyState === 'live';
+    ui('mic').hidden = hasMic || micPending;
+    ui('listen_without_mic').hidden = !hasMic && !micPending;
+    ui('mute_toggle').disabled = !hasMic || isDeafened || isMicTesting;
+    ui('mute_toggle').innerText = isManuallyMuted ? 'Unmute mic' : 'Mute mic';
+    ui('mute_toggle').setAttribute('aria-pressed', String(isManuallyMuted));
+    ui('deafen_toggle').disabled = isMicTesting;
+    ui('deafen_toggle').innerText = isDeafened ? 'Undeafen' : 'Deafen';
+    ui('deafen_toggle').setAttribute('aria-pressed', String(isDeafened));
+    ui('test_mic').disabled = !hasMic;
+    ui('test_mic').innerText = isMicTesting ? 'Stop test' : 'Test microphone';
+    ui('test_mic').setAttribute('aria-pressed', String(isMicTesting));
+    ui('audioInput').disabled = !hasMic || micPending || isMicTesting;
+    ui('input_slider').disabled = ui('sensitivity_slider').disabled = !hasMic;
+    ui('mic_state').innerText = isMicTesting ? 'Private mic test' : micPending ? 'Waiting for mic…'
+        : !hasMic ? 'Microphone off' : isManuallyMuted ? 'Mic muted' : isVoiceActive ? 'Speaking' : 'Mic ready';
+    ui('voice_activity_status').classList.toggle('active', isVoiceActive);
+    if (connectionState === 'connected') checkAudioBlocked();
+}
+
+// Both capture and incoming audio may need a user gesture. Start every play()
+// during that gesture, before awaiting any one result.
 function resumeAudio() {
+    if (!socket?.authenticated) return;
     const jobs = [];
-    [gainAudioContext, vadAudioContext].forEach(ctx => {
-        if (ctx && ctx.state === 'suspended') jobs.push(ctx.resume());
+    [gainAudioContext, vadAudioContext, testAudioContext].forEach(ctx => {
+        if (ctx?.state === 'suspended') jobs.push(ctx.resume());
     });
-    // Call play during the click, before awaiting anything: this is required for
-    // browsers that block autoplay, especially when there is no mic permission.
     audioElements.forEach(audio => {
-        if (audio.paused && audio.srcObject) jobs.push(audio.play());
+        if (audio.paused && audio.srcObject && !audio.muted) jobs.push(audio.play());
     });
-    if (!jobs.length) return;
-    Promise.allSettled(jobs).then(results => {
-        if (results.some(result => result.status === 'rejected')) {
-            checkAudioBlocked();
-        } else if (socket?.connected) {
-            updateStatus(micError || 'Connected successfully');
-        }
-    });
+    if (jobs.length) Promise.allSettled(jobs).then(checkAudioBlocked);
 }
 
 function checkAudioBlocked() {
-    const suspended = [gainAudioContext, vadAudioContext].some(ctx => ctx && ctx.state === 'suspended');
-    const blockedPlayback = [...audioElements.values()].some(audio => audio.srcObject && audio.paused && !audio.muted);
-    if (suspended || blockedPlayback) updateStatus('Click Enable audio to allow voice playback');
+    if (connectionState !== 'connected') return;
+    const suspended = [gainAudioContext, vadAudioContext, testAudioContext].some(ctx => ctx?.state === 'suspended');
+    const blocked = [...audioElements.values()].some(audio => audio.srcObject && audio.paused && !audio.muted);
+    ui('enable_audio').hidden = !suspended && !blocked;
+    if (suspended || blocked) updateStatus('Select Enable audio to start playback.');
+    else if (isMicTesting) updateStatus('Testing privately. Other voices are paused.');
+    else if (isDeafened) updateStatus('Deafened. Your microphone and incoming voices are muted.');
+    else if (micPending) updateStatus('You can hear others while you choose whether to allow your microphone.');
+    else updateStatus(micError || '');
 }
 
-// Status describes the microphone but the session is always ready to receive
-// audio, even if the permission prompt has not been answered yet.
 function reportVoiceReady() {
-    if (socket?.connected) {
+    if (socket?.authenticated) {
         socket.emit('voice_ready', { has_microphone: Boolean(localStream && rawMicTrack?.readyState === 'live') });
     }
 }
@@ -187,35 +231,42 @@ function stopLocalStream() {
     if (gainAudioContext) gainAudioContext.close().catch(() => {});
     vadAudioContext = gainAudioContext = null;
     vadSource = vadAnalyser = gainNode = null;
+    ui('mic_test_visual_indicator').style.width = '0%';
     updateAudioSenders();
 }
 
-function listenWithoutMicrophone(message = 'Listening without a microphone. Try microphone again to talk.') {
+function listenWithoutMicrophone(message = 'Listening only. Enable your microphone whenever you want to talk.') {
     ++micRequestId;
+    requestMicOnJoin = micPending = false;
     stopLocalStream();
     micError = message;
     reportVoiceReady();
-    if (socket?.connected) updateStatus(micError);
+    renderControls();
 }
 
 // Audio Device Management
 async function populateDevices() {
     // enumerateDevices and mediaDevices are optional for receiving WebRTC audio.
     // Some browsers do not expose the capture API to users with no device.
-    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const canChooseOutput = typeof window.HTMLMediaElement?.prototype.setSinkId === 'function';
+    ui('audioOutput').disabled = !canChooseOutput;
+    ui('output_hint').hidden = canChooseOutput;
+    if (!canChooseOutput) ui('output_hint').innerText = 'Choose your speakers in your system sound settings.';
+    if (!navigator.mediaDevices?.enumerateDevices || !socket?.authenticated) return;
     try {
         const devices = await navigator.mediaDevices.enumerateDevices();
         const audioInputs = devices.filter(device => device.kind === 'audioinput');
         const audioOutputs = devices.filter(device => device.kind === 'audiooutput');
         fillDeviceSelect(document.getElementById('audioInput'), audioInputs, rawMicTrack && rawMicTrack.getSettings().deviceId, 'Default Input');
-        fillDeviceSelect(document.getElementById('audioOutput'), audioOutputs, sinkId, 'Default Output');
+        if (canChooseOutput) fillDeviceSelect(ui('audioOutput'), audioOutputs, sinkId, 'Default output');
     } catch (err) {
         console.warn('Could not enumerate audio devices:', err);
     }
 }
 
 function fillDeviceSelect(select, devices, currentId, fallbackLabel) {
-    select.innerHTML = '';
+    select.replaceChildren();
+    if (!devices.length) devices = [{ deviceId: '', label: 'System default' }];
     devices.forEach(device => {
         const option = document.createElement('option');
         option.value = device.deviceId;
@@ -232,14 +283,25 @@ async function handleInputChange(event) {
 
 async function handleOutputChange(event) {
     sinkId = event.target.value;
-    audioElements.forEach(audio => {
-        if (audio.setSinkId) audio.setSinkId(sinkId).catch(err => console.error('setSinkId failed:', err));
-    });
+    ui('output_hint').hidden = true;
+    await Promise.all([...audioElements.values()].map(applyOutput));
+}
+
+async function applyOutput(audio) {
+    if (sinkId === null || !audio.setSinkId) return;
+    try {
+        await audio.setSinkId(sinkId);
+    } catch {
+        ui('output_hint').hidden = false;
+        ui('output_hint').innerText = 'Could not switch speakers. Check your browser permissions or system output.';
+    }
 }
 
 // Microphone Access
 async function getMic(deviceId = null) {
-    if (socket?.stopped) return;
+    if (!socket?.authenticated || micPending || isMicTesting) return;
+    micPending = true;
+    renderControls();
     const requestId = ++micRequestId;
     let stream = null;
     try {
@@ -249,7 +311,7 @@ async function getMic(deviceId = null) {
         stream = await navigator.mediaDevices.getUserMedia({ audio });
         // The user may have clicked Listen without microphone while the native
         // permission prompt was still pending, or closed/replaced this session.
-        if (requestId !== micRequestId || socket?.stopped) {
+        if (requestId !== micRequestId || !socket?.authenticated) {
             stream.getTracks().forEach(track => track.stop());
             return;
         }
@@ -262,22 +324,28 @@ async function getMic(deviceId = null) {
         inputTrack.addEventListener('ended', () => {
             if (rawMicTrack === inputTrack) listenWithoutMicrophone('Microphone disconnected. Still listening.');
         });
+        micPending = false;
         micError = null;
         reportVoiceReady();
         updateAudioSenders();
-        if (socket?.connected) updateStatus('Connected successfully');
-        checkAudioBlocked();
+        renderControls();
     } catch (err) {
-        if (requestId !== micRequestId || socket?.stopped) return;
-        console.warn('Microphone unavailable:', err);
+        if (requestId !== micRequestId || !socket?.authenticated) return;
+        micPending = false;
         // A failed device switch can leave the previous mic working. Otherwise
         // close any partially initialized capture and continue receiving voice.
         if (!localStream || stream === localStream) {
             if (stream) stream.getTracks().forEach(track => track.stop());
-            listenWithoutMicrophone('Listening only: microphone unavailable. Try microphone again to talk.');
+            const reasons = {
+                NotAllowedError: 'Allow microphone access in your browser’s site settings, then try again.',
+                NotFoundError: 'No microphone found. Connect a microphone to talk.',
+                NotReadableError: 'The microphone is busy. Close other recording apps and try again.',
+            };
+            listenWithoutMicrophone('Listening only. ' + (reasons[err.name] || 'Microphone unavailable. You can try again below.'));
         } else {
             if (stream) stream.getTracks().forEach(track => track.stop());
-            if (socket?.connected) updateStatus('Could not switch microphone');
+            renderControls();
+            updateStatus('Could not switch microphones. Your previous microphone is still active.');
         }
     }
     // Device enumeration must never delay joining or prevent audio playback.
@@ -310,36 +378,28 @@ function setupGainNode(stream) {
 }
 
 function updateGainFromSlider() {
-    if (!gainNode) {
-        console.warn('Gain node not initialized');
-        return;
-    }
     const sliderValue = parseFloat(document.getElementById('input_slider').value);
     const gainValue = sliderValue / GAIN_SCALE_FACTOR;
-    gainNode.gain.value = gainValue;
+    ui('gain_value').innerText = Math.round(gainValue * 100) + '%';
+    if (gainNode) gainNode.gain.value = gainValue;
 }
 
 function updateSensitivity() {
     const sliderValue = parseFloat(document.getElementById('sensitivity_slider').value);
     if (!isNaN(sliderValue)) {
         volumeThreshold = sliderValue;
+        ui('threshold_value').innerText = +(sliderValue * 100).toFixed(1) + '%';
     }
 }
 
 function updateVolumes() {
-    const masterVolume = document.getElementById('volume_slider').value ;
+    const masterVolume = Number(ui('volume_slider').value);
+    ui('volume_value').innerText = Math.round(masterVolume * 100) + '%';
     audioElements.forEach((audio, userCode) => {
-        const isMuted = mutedUsers.get(userCode) || peerModes.get(userCode) === 'talk';
-        if(!isMuted){
-            const dist = distances.get(userCode) || 0;
-            const linearBase = Math.max(0, 1 - dist / (peerFalloff.get(userCode) || 10));
-            // const baseVolume = Math.pow(linearBase, 2);
-            const vol = linearBase * masterVolume
-            audio.volume = vol
-        }
-        else {
-            audio.volume = 0;
-        }
+        const dist = distances.get(userCode);
+        const allowed = Number.isFinite(dist) && !mutedUsers.get(userCode) && peerModes.get(userCode) !== 'talk';
+        audio.muted = isDeafened || !allowed;
+        audio.volume = allowed ? Math.max(0, 1 - dist / (peerFalloff.get(userCode) || 10)) * masterVolume : 0;
     });
 }
 
@@ -349,36 +409,7 @@ function updateVolumes() {
 // dropped the start of speech; the audio engine keeps running at full speed.
 // Loudness is the RMS of the last 2048 samples, the same window the old AnalyserNode check used,
 // so the sensitivity slider means the same thing.
-const VAD_WORKLET_SOURCE = `
-class VoiceLevel extends AudioWorkletProcessor {
-    constructor() {
-        super();
-        this.window = new Float32Array(2048); // squared samples
-        this.pos = 0;
-        this.sum = 0;
-        this.sinceReport = 0;
-    }
-    process(inputs) {
-        const channel = inputs[0] && inputs[0][0];
-        if (channel) {
-            for (let i = 0; i < channel.length; i++) {
-                const sq = channel[i] * channel[i];
-                this.sum += sq - this.window[this.pos];
-                this.window[this.pos] = sq;
-                this.pos = (this.pos + 1) % this.window.length;
-            }
-            this.sinceReport += channel.length;
-            // report roughly every 20ms
-            if (this.sinceReport >= sampleRate / 50) {
-                this.sinceReport = 0;
-                this.port.postMessage(Math.sqrt(Math.max(0, this.sum) / this.window.length));
-            }
-        }
-        return true;
-    }
-}
-registerProcessor('voice-level', VoiceLevel);
-`;
+
 let vadMode = null; // 'worklet' or 'timer', for troubleshooting
 
 function setupVoiceActivityDetection() {
@@ -403,12 +434,7 @@ function setupVoiceActivityDetection() {
 
 async function startWorkletVad(ctx) {
     if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') throw new Error('AudioWorklet not supported');
-    const url = URL.createObjectURL(new Blob([VAD_WORKLET_SOURCE], { type: 'application/javascript' }));
-    try {
-        await ctx.audioWorklet.addModule(url);
-    } finally {
-        URL.revokeObjectURL(url);
-    }
+    await ctx.audioWorklet.addModule('voice-level.js');
     if (vadAudioContext !== ctx) return;
     const node = new AudioWorkletNode(ctx, 'voice-level', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
     // connected to the output through a silent gain so the browser keeps running it
@@ -448,7 +474,7 @@ function handleMicLevel(rms) {
     if (indicator) {
         const level = Math.min(1, rms / 0.5) * 100;
         const detected = rms > volumeThreshold;
-        indicator.style.backgroundColor = detected ? 'green' : 'grey';
+        indicator.classList.toggle('active', detected);
         indicator.style.width = `${level}%`;
     }
 
@@ -472,108 +498,108 @@ function handleMicLevel(rms) {
 }
 
 function handleVoiceActivityChange(active) {
-    const voiceStatus = document.getElementById('voice_activity_status');
-    voiceStatus.classList = active ? 'active' : '';
-    if (socket) socket.emit('voice_activity', { active });
+    if (socket?.authenticated) socket.emit('voice_activity', { active });
     updateAudioSenders();
+    renderControls();
 }
 
-// Mute/Deafen Controls
+// Mute/deafen and microphone tests are independent. Testing always sends silence,
+// even while a device is switching or a previous replaceTrack() is pending.
+const requestedTracks = new WeakMap();
 function updateAudioSenders() {
-    const shouldSend = localStream && !isManuallyMuted && !isDeafened && isVoiceActive;
-    const track = shouldSend ? localStream.getAudioTracks()[0] || null : null;
+    const canSpeak = socket?.authenticated && !isManuallyMuted && !isDeafened && !isMicTesting;
+    if (rawMicTrack) rawMicTrack.enabled = canSpeak || isMicTesting;
+    const track = localStream?.getAudioTracks()[0] || null;
+    if (track) track.enabled = canSpeak;
     audioSenders.forEach((sender, userCode) => {
-        const peerTrack = peerModes.get(userCode) === 'listen' ? null : track;
-        if (sender.track === peerTrack) return;
-        sender.replaceTrack(peerTrack).catch(err => console.error('replaceTrack failed:', err));
+        const allowed = canSpeak && isVoiceActive && distances.has(userCode) && peerModes.get(userCode) !== 'listen';
+        const desired = allowed ? track : null;
+        if (requestedTracks.get(sender) === desired) return;
+        requestedTracks.set(sender, desired);
+        sender.replaceTrack(desired).catch(() => {
+            if (audioSenders.get(userCode) !== sender) return;
+            removePeer(userCode);
+            socket.emit('peer_failed', { userCode });
+        });
     });
+}
+
+function syncMute() {
+    if ((isManuallyMuted || isDeafened || isMicTesting) && isVoiceActive) {
+        isVoiceActive = false;
+        handleVoiceActivityChange(false);
+    }
+    updateAudioSenders();
+    updateVolumes();
+    renderControls();
 }
 
 function toggleMute(forceMute = false) {
-    if (isDeafened && !forceMute) {
-        mutedBeforeDeafen = false; // clicking mute while deafened means "let me talk again"
-        toggleDeafen();
-        return;
-    }
-    isManuallyMuted = forceMute ? true : !isManuallyMuted;
-    if (isManuallyMuted && isVoiceActive) {
-        isVoiceActive = false;
-        handleVoiceActivityChange(false);
-    }
-    updateAudioSenders();
-    toggleButton('mute_toggle', !isManuallyMuted);
+    if (forceMute && isDeafened) mutedBeforeDeafen = true;
+    if (isDeafened && !forceMute) return;
+    isManuallyMuted = forceMute || !isManuallyMuted;
+    syncMute();
 }
 
 function toggleDeafen(forceDeafen = false) {
-    const wasDeafened = isDeafened;
-    isDeafened = forceDeafen ? true : !isDeafened;
-    // undeafening puts mute back to how it was, instead of always unmuting
-    if (isDeafened && !wasDeafened) mutedBeforeDeafen = isManuallyMuted;
-    isManuallyMuted = isDeafened ? true : mutedBeforeDeafen;
-    audioElements.forEach(audio => {
-        audio.muted = isDeafened;
-    });
-    if (isDeafened && isVoiceActive) {
-        isVoiceActive = false;
-        handleVoiceActivityChange(false);
+    if (isMicTesting) {
+        if (forceDeafen) previousDeafenedState = true;
+        return;
     }
-    updateAudioSenders();
-    toggleButton('mute_toggle', !isManuallyMuted);
-    toggleButton('deafen_toggle', !isDeafened);
-}
-
-// Mic Test Functions
-function startMicTestPlayback() {
-    testAudioContext = new AudioContext();
-    testSource = testAudioContext.createMediaStreamSource(localStream);
-    delayNode = new DelayNode(testAudioContext, {delayTime:2})
-    testSource.connect(delayNode);
-    delayNode.connect(testAudioContext.destination);
+    if (!isDeafened) mutedBeforeDeafen = isManuallyMuted;
+    isDeafened = forceDeafen || !isDeafened;
+    isManuallyMuted = isDeafened || mutedBeforeDeafen;
+    syncMute();
 }
 
 function stopMicTestPlayback() {
-    if (testSource) testSource.disconnect();
-    if (delayNode) delayNode.disconnect();
-    if (testAudioContext) testAudioContext.close();
-    testAudioContext = null;
-    testSource = null;
-    delayNode = null;
+    testSource?.disconnect();
+    delayNode?.disconnect();
+    testAudioContext?.close().catch(() => {});
+    testAudioContext = testSource = delayNode = null;
 }
 
 function toggleMicTest() {
     if (!localStream) return;
-    isMicTesting = !isMicTesting;
-    const button = document.querySelector('.mic_test_container button');
-    const buttonsContainer = document.getElementById('buttons');
-
     if (isMicTesting) {
-        previousDeafenedState = isDeafened;
-        buttonsContainer.classList.add('hide');
-        toggleDeafen(true);
-        startMicTestPlayback();
-        button.textContent = 'stop test';
-        button.classList.add('toggled');
-    } else {
         stopMicTestPlayback();
+        isMicTesting = false;
         if (!previousDeafenedState) toggleDeafen();
-        button.textContent = 'test mic';
-        button.classList.remove('toggled');
-        buttonsContainer.classList.remove('hide');
+        else syncMute();
+        return;
+    }
+    previousDeafenedState = isDeafened;
+    toggleDeafen(true);
+    isMicTesting = true;
+    syncMute();
+    try {
+        testAudioContext = new AudioContext();
+        // Monitor the source, not the WebRTC sender. No outgoing audio during a test.
+        testSource = testAudioContext.createMediaStreamSource(new MediaStream([rawMicTrack]));
+        delayNode = testAudioContext.createDelay(2);
+        delayNode.delayTime.value = 2;
+        testSource.connect(delayNode);
+        delayNode.connect(testAudioContext.destination);
+    } catch {
+        toggleMicTest();
+        updateStatus('Could not start the microphone test. Check your audio settings.');
     }
 }
 
 // Peer Connection Management
 function createPeerConnection(userCode, sendOffer) {
-    removePeer(userCode); // never leave an old connection behind
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const pc = new RTCPeerConnection({
+        iceServers: ICE_SERVERS,
+        iceTransportPolicy: relayOnly ? 'relay' : 'all',
+    });
     peerConnections.set(userCode, pc);
 
     const audio = document.createElement('audio');
     audio.autoplay = true;
     audio.playsInline = true;
-    if (sinkId && audio.setSinkId) audio.setSinkId(sinkId).catch(err => console.error('setSinkId failed:', err));
-    audio.muted = isDeafened;
-    audio.volume = peerModes.get(userCode) === 'talk' ? 0 : document.getElementById('volume_slider').value;
+    applyOutput(audio);
+    audio.muted = true;
+    audio.volume = 0;
     document.body.appendChild(audio);
     audioElements.set(userCode, audio);
 
@@ -596,15 +622,19 @@ function createPeerConnection(userCode, sendOffer) {
         if (pc.connectionState === 'failed') {
             console.error(`connection to ${userCode} failed, rebuilding`);
             socket.emit('ice_failed');
-            updateStatus('a peer connection failed, retrying...');
+            updateStatus('Could not connect to a nearby player. Retrying…');
             // the server resets both ends and they reconnect on the next location update
             socket.emit('peer_failed', { userCode });
         } else if (pc.connectionState === 'connected') {
-            updateStatus(micError || 'Connected successfully');
+            checkAudioBlocked();
         }
     };
     pc.ontrack = (event) => {
-        audio.srcObject = event.streams[0] || new MediaStream([event.track]);
+        if (peerConnections.get(userCode) !== pc || event.track.kind !== 'audio') return;
+        audio.onpause = () => {
+            if (peerConnections.get(userCode) === pc) checkAudioBlocked();
+        };
+        audio.srcObject = new MediaStream([event.track]);
         updateVolumes();
         audio.play().catch(() => {
             if (peerConnections.get(userCode) === pc) checkAudioBlocked();
@@ -634,14 +664,20 @@ function removePeer(userCode) {
     }
     const audio = audioElements.get(userCode);
     if (audio) {
+        audio.onpause = null;
+        audio.muted = true;
+        audio.pause();
+        audio.srcObject = null;
         audio.remove();
         audioElements.delete(userCode);
     }
     audioSenders.delete(userCode);
     distances.delete(userCode);
+    peerModes.delete(userCode);
     peerFalloff.delete(userCode);
     pendingCandidates.delete(userCode);
-    if (peerConnections.size === 0) toggleRoomStatus(false);
+    toggleRoomStatus([...peerConnections.keys()].some(code => peerModes.get(code) !== 'talk'));
+    checkAudioBlocked();
 }
 
 // Socket Event Handlers
@@ -655,11 +691,11 @@ async function flushCandidates(code, pc) {
 }
 
 function setupSocketHandlers() {
-    socket.on('update', (update) => {
-        if (update.type === 'status') {
-            const connectedMsg = typeof update.data === 'string' && update.data.startsWith('Connected');
-            updateStatus(micError && connectedMsg ? micError : update.data);
-        }
+    socket.on('update', update => {
+        if (update.type !== 'status' || typeof update.data !== 'string') return;
+        if (update.data.startsWith('Connected')) return;
+        socket.endMessage = update.data;
+        updateStatus(update.data);
     });
 
     socket.on('loc', (data) => {
@@ -681,28 +717,45 @@ function setupSocketHandlers() {
 
             removed.forEach(removePeer);
 
-            added.forEach(code => {
-                const sendOffer = myUserCode < code;
-                createPeerConnection(code, sendOffer);
-            });
-
             distances = new Map(Object.entries(peers));
             peerFalloff = new Map(Object.entries(data.falloff || {}));
+            added.forEach(code => createPeerConnection(code, myUserCode < code));
             updateVolumes();
             updateAudioSenders();
             // ghosts listening in don't count, the living shouldn't be able to tell they're there
             const audible = [...peerConnections.keys()].some(code => peerModes.get(code) !== 'talk');
             toggleRoomStatus(audible);
+            checkAudioBlocked();
         }
     });
 
-    socket.on('connect', () => {
-        // also runs after the WebSocket reconnects, the server needs to know who we are again
-        socket.emit('join', { sessionId: sessionId });
-        reportVoiceReady();
+    socket.on('session', info => {
+        sessionId = info.resumeToken;
+        relayOnly = info.relayOnly === true;
+        socket.authenticated = true;
+        socket.endMessage = '';
+        socket.retry = 1000;
+        clearTimeout(socket.handshakeTimer);
+        clearTimeout(socket.deadline);
+        socket.deadline = 0;
     });
 
-    socket.on('ice_servers', setIceServers);
+    socket.on('ice_servers', servers => {
+        if (!socket.authenticated || !Array.isArray(servers) || !servers.length) return;
+        ICE_SERVERS = servers;
+        if (connectionState === 'connected') return;
+        setConnection('connected');
+        // Listening is ready before permission is requested. Never open a mic for an invalid link.
+        reportVoiceReady();
+        if (requestMicOnJoin) {
+            requestMicOnJoin = false;
+            getMic();
+        } else {
+            micError = micError || 'Listening only. Enable your microphone whenever you want to talk.';
+            renderControls();
+            populateDevices();
+        }
+    });
 
     socket.on('peer-reset', (data) => {
         if (data && data.userCode) removePeer(data.userCode);
@@ -710,14 +763,13 @@ function setupSocketHandlers() {
 
     socket.on('offer', (data) => {
         const { from, offer } = data;
-        let pc = peerConnections.get(from);
-        // an offer on a connection that already negotiated means the other side started over
-        if (!peerModes.has(from) && !distances.has(from)) return;
-        if (!pc || pc.remoteDescription) pc = createPeerConnection(from, false);
+        const pc = peerConnections.get(from);
+        if (!pc || !distances.has(from) || pc.remoteDescription || pc.getTransceivers().length) return;
         pc.setRemoteDescription(new RTCSessionDescription(offer))
             .then(() => flushCandidates(from, pc))
             .then(() => {
-                // make sure we answer with our mic on the negotiated audio line
+                if (peerConnections.get(from) !== pc) return;
+                // Attach only to this peer's currently authorized audio line.
                 const transceiver = pc.getTransceivers().find(t => t.mid !== null && t.receiver.track.kind === 'audio');
                 if (transceiver) {
                     transceiver.direction = 'sendrecv';
@@ -758,17 +810,13 @@ function setupSocketHandlers() {
     });
 
     socket.on('server-shutdown', () => {
-        socket.stopped = true;
-        cleanupConnections();
-        updateStatus('Server shutting down. Connection closed.');
-        toggleRoomStatus(false);
+        socket.stop('Voice chat stopped. Wait for the server to restart, then use ProxChat → Join.');
     });
 
-    socket.on('disconnect', (reason) => {
-        // keep the mic, the WebSocket will reconnect and rejoin
-        closePeerConnections();
-        toggleRoomStatus(false);
-        if (reason !== 'io server disconnect') updateStatus('Connection lost, reconnecting...');
+    socket.on('disconnect', () => {
+        if (rawMicTrack?.readyState === 'live') requestMicOnJoin = true;
+        cleanupConnections();
+        setConnection('reconnecting', 'Voice is paused. Retrying automatically for up to 90 seconds.');
     });
 
     socket.on('mute_mic', () => {
@@ -789,74 +837,82 @@ function setupSocketHandlers() {
     })
 }
 
-function closePeerConnections() {
-    Array.from(peerConnections.keys()).forEach(removePeer);
-}
-
 function cleanupConnections() {
     ++micRequestId;
-    closePeerConnections();
+    micPending = false;
+    Array.from(peerConnections.keys()).forEach(removePeer);
     stopLocalStream();
 }
 
-// UI Event Listeners
-function setupUIListeners() {
-    // Tooltip handling
-    const triggers = document.querySelectorAll('.tooltip');
-    const tooltip = document.getElementById('tooltip_box');
-    triggers.forEach(trigger => {
-        trigger.addEventListener('mouseenter', () => {
-            tooltip.innerHTML = trigger.dataset.tip;
-        });
-    });
+// Only non-sensitive preferences persist. Session identifiers, device IDs,
+// microphone access, and playback state never go in browser storage.
+function savePreference(name, value) {
+    try { window.localStorage.setItem('surf-voice-' + name, value); } catch { /* Storage is optional. */ }
+}
 
-    // any click or key press unlocks audio if the browser blocked it
+function readPreference(name) {
+    try { return window.localStorage.getItem('surf-voice-' + name); } catch { return null; }
+}
+
+function setUpSlider(id, update) {
+    const slider = ui(id);
+    const saved = readPreference(id);
+    if (saved !== null && Number.isFinite(Number(saved)) && Number(saved) >= Number(slider.min)
+            && Number(saved) <= Number(slider.max)) slider.value = saved;
+    slider.addEventListener('input', () => {
+        update();
+        savePreference(id, slider.value);
+    });
+    update();
+}
+
+function setupUIListeners() {
     document.addEventListener('click', resumeAudio);
     document.addEventListener('keydown', resumeAudio);
-
-    // Buttons
-	document.getElementById('dark_mode_toggle').addEventListener('click', toggleDarkMode)
-    document.getElementById('mic').addEventListener('click', () => getMic());
-    document.getElementById('listen_without_mic').addEventListener('click', () => listenWithoutMicrophone());
-    // The Enable audio button shares the document click handler to retain user activation.
-    document.getElementById('mute_toggle').addEventListener('click', () => toggleMute());
-    document.getElementById('deafen_toggle').addEventListener('click', () => toggleDeafen());
-    document.getElementById('settings_button').addEventListener('click', toggleSettings);
-    document.querySelector('.mic_test_container button').addEventListener('click', toggleMicTest);
-
-    // Device changes
+    ui('dark_mode_toggle').addEventListener('click', toggleDarkMode);
+    if (readPreference('theme') === 'light') toggleDarkMode();
+    ui('mic').addEventListener('click', () => getMic());
+    ui('listen_without_mic').addEventListener('click', () => listenWithoutMicrophone());
+    ui('mute_toggle').addEventListener('click', () => toggleMute());
+    ui('deafen_toggle').addEventListener('click', () => toggleDeafen());
+    ui('settings_button').addEventListener('click', toggleSettings);
+    ui('test_mic').addEventListener('click', toggleMicTest);
+    ui('audioInput').addEventListener('change', handleInputChange);
+    ui('audioOutput').addEventListener('change', handleOutputChange);
     navigator.mediaDevices?.addEventListener?.('devicechange', populateDevices);
-    document.getElementById('audioInput').addEventListener('change', handleInputChange);
-    document.getElementById('audioOutput').addEventListener('change', handleOutputChange);
+    setUpSlider('input_slider', updateGainFromSlider);
+    setUpSlider('sensitivity_slider', updateSensitivity);
+    setUpSlider('volume_slider', updateVolumes);
 
-    // Sliders
-    document.getElementById('input_slider').addEventListener('input', updateGainFromSlider);
-    document.getElementById('sensitivity_slider').addEventListener('input', updateSensitivity);
-    document.getElementById('volume_slider').addEventListener('input', updateVolumes);
-
-
-    // Cleanup on unload
-    window.addEventListener('unload', () => {
-        cleanupConnections();
-    });
+    const leave = () => socket?.stop('You left voice chat. Use ProxChat → Join in BYOND to return.');
+    ui('leave').addEventListener('click', leave);
+    ui('cancel').addEventListener('click', leave);
+    window.addEventListener('pagehide', leave);
 }
 
 function toggleSettings() {
-    const settingsMenu = document.getElementById('settings');
-    const isOpen = settingsMenu.classList.toggle('open');
-    toggleButton('settings_button', !isOpen);
+    if (settingsOpen && isMicTesting) toggleMicTest();
+    settingsOpen = !settingsOpen;
+    ui('settings').hidden = !settingsOpen;
+    ui('settings_button').setAttribute('aria-expanded', String(settingsOpen));
+    ui('settings_button').innerText = settingsOpen ? 'Close settings' : 'Settings';
+    if (settingsOpen) populateDevices();
 }
 
-// Initialization
-async function init() {
-    if (!sessionId) { updateStatus('Use Join in BYOND to get a voice link.'); return; }
-    socket = new VoiceSocket();
-    setupSocketHandlers(); // joins on 'connect', independently of mic permissions
+function init() {
     setupUIListeners();
-    if (joinWithoutMicrophone) listenWithoutMicrophone();
+    if (!sessionId) {
+        setConnection('disconnected', 'In BYOND, open ProxChat and choose Join or Join Without Microphone.');
+        return;
+    }
+    if (typeof RTCPeerConnection !== 'function' || typeof WebSocket !== 'function') {
+        setConnection('disconnected', 'This browser cannot run voice chat. Open ProxChat → Join with URL in a browser with WebRTC.');
+        return;
+    }
+    setConnection('connecting', 'Checking your voice link…');
+    socket = new VoiceSocket();
+    setupSocketHandlers();
     socket.connect();
-    if (joinWithoutMicrophone) await populateDevices();
-    else await getMic();
 }
 
 init();

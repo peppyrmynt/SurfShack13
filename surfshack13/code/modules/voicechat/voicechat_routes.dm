@@ -1,5 +1,3 @@
-//uncomment to show traffic
-// #define LOG_TRAFFIC
 #define VOICECHAT_LIB_PATH  "voicechat/pipes/unix/byondsocket"
 
 /datum/controller/subsystem/voicechat/proc/test_library()
@@ -20,15 +18,12 @@
 /// this errors if voicechat isnt setup. To stop it, turn off voicechat in voicechat.txt config
 /datum/controller/subsystem/voicechat/proc/send_json(list/data)
 	var/json = json_encode_sanitize(data)
-	#ifdef LOG_TRAFFIC
-	message_admins("BYOND: [json]")
-	#endif
 	return call_ext(VOICECHAT_LIB_PATH, "byond:SendJSON")(json)
 
 
 /datum/controller/subsystem/voicechat/proc/handle_topic(T, addr)
-	//sanity check
-	if(addr != "127.0.0.1")
+	// Never log the callback body. It contains credentials and sometimes a join link.
+	if(addr != "127.0.0.1" || !istext(T) || length(T) > 4096)
 		return
 
 	var/list/data
@@ -36,21 +31,27 @@
 		data = json_decode(T)
 	catch
 		return
-	if(!islist(data))
-		return
-	if(data["error"])
-		message_admins(T)
+	if(!islist(data) || data["voicechat"] != 1 || !istext(data["callback_key"]))
 		return
 
-	#ifdef LOG_TRAFFIC
-	message_admins("VOICECHAT: [T]")
-	#endif
-
+	// Read the launch key only at startup. The Python process writes it atomically
+	// next to the private socket with the same game account and mode 0600.
+	var/static/launch_key
 	if(data["service_started"])
+		if(!service_starting || !fexists("byond_node.sock.auth"))
+			return
+		var/key_from_file = file2text("byond_node.sock.auth")
+		if(length(key_from_file) != 64 || data["callback_key"] != key_from_file)
+			return
+		launch_key = key_from_file
 		on_service_start()
 		return
 
+	if(!actually_initialized || !launch_key || data["callback_key"] != launch_key)
+		return
+
 	if(data["service_stopped"])
+		launch_key = null
 		on_service_stop()
 		return
 
@@ -78,4 +79,3 @@
 		return
 
 #undef VOICECHAT_LIB_PATH
-// #undef LOG_TRAFFIC

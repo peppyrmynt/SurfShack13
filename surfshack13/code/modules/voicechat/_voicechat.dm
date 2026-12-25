@@ -8,7 +8,7 @@ SUBSYSTEM_DEF(voicechat)
 	// lobby too: rejoining after a dropped connection and retrying failed connections wait for
 	// the next location update, which never came before the round started
 	runlevels = RUNLEVEL_LOBBY|RUNLEVELS_DEFAULT
-	//userCodes associated thats been fully confirmed - browser paired and mic perms on
+	/// Browser sessions ready to receive audio, with or without a microphone.
 	var/list/vc_clients = list()
 	//userCode to clientRef
 	var/list/userCode_client_map = alist()

@@ -16,7 +16,8 @@ from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from server import Service, build_graph, ice_servers, load_config, topic_packet
+from server import (LOCATION_TTL, RECONNECT_TTL, Service, build_graph, create_callback_key,
+                    ice_servers, load_config, signaling_payload, topic_packet)
 
 CFG = {
     "public_url": "https://voice.example.test",
@@ -45,6 +46,31 @@ class ProtocolTests(unittest.TestCase):
                 load_config(cfg)
             cfg.write_text(json.dumps(CFG))
             self.assertEqual(load_config(cfg), CFG)
+            cfg.write_text(json.dumps({**CFG, "relay_only": "false"}))
+            with self.assertRaises(ValueError):
+                load_config(cfg)
+            cfg.write_text(json.dumps({**CFG, "public_url": "https://voice.example.test:443/"}))
+            self.assertEqual(load_config(cfg)["public_url"], CFG["public_url"])
+
+    def test_callback_key_is_private_and_rotates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "game.sock.auth"
+            original = create_callback_key(path)
+            self.assertEqual(path.read_text(), original)
+            self.assertEqual(len(original), 64)
+            if os.name == "posix":
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertNotEqual(create_callback_key(path), original)
+
+    def test_signaling_fields(self):
+        for value in (None, {}, {"type": "offer", "sdp": []}, {"type": "answer", "sdp": "audio"},
+                      {"type": "offer", "sdp": "a" * 50000}):
+            self.assertIsNone(signaling_payload("offer", value))
+        candidate = {"candidate": "candidate:1", "sdpMid": "0", "sdpMLineIndex": 0}
+        self.assertEqual(signaling_payload("ice-candidate", {**candidate, "extra": 1}), candidate)
+        self.assertIsNone(signaling_payload("ice-candidate", {"candidate": "a"}))
+        self.assertIsNone(signaling_payload("ice-candidate", {**candidate, "sdpMLineIndex": -1}))
+        self.assertIsNone(signaling_payload("ice-candidate", {**candidate, "candidate": "a" * 2049}))
 
     def test_topic_length_and_marker(self):
         packet = topic_packet({"confirmed": A})
@@ -136,6 +162,7 @@ class ProtocolTests(unittest.TestCase):
 class SignalingTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.callbacks = []
+        self.resume_tokens = {}
 
         async def notify(data):
             self.callbacks.append(data)
@@ -166,6 +193,9 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
     async def connect(self, token, has_microphone=True):
         ws = await self.client.ws_connect("/ws", headers={"Origin": CFG["public_url"]})
         await ws.send_json({"event": "join", "data": {"sessionId": token}})
+        info = await self.read_event(ws, "session")
+        self.assertEqual(info["relayOnly"], self.service.cfg.get("relay_only", False))
+        self.resume_tokens[ws] = info["resumeToken"]
         await self.read_event(ws, "ice_servers")
         await ws.send_json({"event": "voice_ready", "data": {"has_microphone": has_microphone}})
         await self.read_event(ws, "loc")
@@ -181,12 +211,12 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.read_event(b, "offer"))["from"], A)
         await a.close()
         self.assertEqual(await self.read_event(b, "loc"), {"none": 1})
-        a2 = await self.connect(token_a)
+        a2 = await self.connect(self.resume_tokens[a])
         self.assertEqual((await self.read_event(b, "loc"))["peers"], {A: 0})
         await self.service.game_command({"cmd": "disconnect", "userCode": A})
-        self.assertNotIn(token_a, self.service.tokens)
+        self.assertNotIn(self.resume_tokens[a2], self.service.tokens)
         bad = await self.client.ws_connect("/ws", headers={"Origin": CFG["public_url"]})
-        await bad.send_json({"event": "join", "data": {"sessionId": token_a}})
+        await bad.send_json({"event": "join", "data": {"sessionId": self.resume_tokens[a2]}})
         self.assertIn("invalid", (await self.read_event(bad, "update"))["data"])
         await bad.close()
         await a2.close()
@@ -195,7 +225,7 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
     async def test_replacing_live_tab_and_revoking_closes_socket(self):
         token = await self.register(A)
         old = await self.connect(token)
-        replacement = await self.connect(token)
+        replacement = await self.connect(self.resume_tokens[old])
         self.assertIn("another tab", (await self.read_event(old, "update"))["data"])
         closed = await asyncio.wait_for(old.receive(), 3)
         self.assertEqual(closed.type, WSMsgType.CLOSE)
@@ -206,7 +236,63 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
         closed = await asyncio.wait_for(replacement.receive(), 3)
         self.assertEqual(closed.type, WSMsgType.CLOSE)
         self.assertEqual(closed.data, 4001)
+        self.assertNotIn(self.resume_tokens[replacement], self.service.tokens)
+
+    async def test_link_single_use_and_reconnect_deadline(self):
+        self.service.cfg = {**CFG, "relay_only": True}
+        token = await self.register(A)
+        a = await self.connect(token)
+        previous_servers = self.service.sessions[A].servers
         self.assertNotIn(token, self.service.tokens)
+        duplicate = await self.client.ws_connect("/ws", headers={"Origin": CFG["public_url"]})
+        await duplicate.send_json({"event": "join", "data": {"sessionId": token}})
+        self.assertIn("already used", (await self.read_event(duplicate, "update"))["data"])
+        self.assertEqual((await asyncio.wait_for(duplicate.receive(), 3)).data, 4001)
+        self.assertTrue(self.service.sessions[A].ready)
+        await a.close()
+        a2 = await self.connect(self.resume_tokens[a])
+        self.assertEqual(previous_servers, self.service.sessions[A].servers)
+        self.assertNotIn(self.resume_tokens[a], self.service.tokens)
+        self.assertNotEqual(self.resume_tokens[a2], self.resume_tokens[a])
+        await a2.close()
+        await self.service.expire(asyncio.get_running_loop().time() + RECONNECT_TTL + 1)
+        self.assertNotIn(A, self.service.sessions)
+        self.assertNotIn(self.resume_tokens[a2], self.service.tokens)
+
+    async def test_stale_locations_remove_and_restore_peers(self):
+        a, b = await self.connect(await self.register(A)), await self.connect(await self.register(B))
+        packet = {"cmd": "loc", "1_room_living": {A: [1, 1], B: [1, 2]}}
+        await self.service.game_command(packet)
+        self.assertEqual((await self.read_event(a, "loc"))["peers"], {B: 1})
+        await self.service.expire(self.service.last_location + LOCATION_TTL)
+        self.assertEqual(await self.read_event(a, "loc"), {"none": 1})
+        self.assertEqual(self.service.graph[B], {"none": 1})
+        await self.service.game_command(packet)
+        self.assertEqual((await self.read_event(a, "loc"))["peers"], {B: 1})
+        await a.close()
+        await b.close()
+
+    async def test_browser_leave_revokes_session(self):
+        a = await self.connect(await self.register(A))
+        await a.send_json({"event": "disconnect_page"})
+        self.assertIn("Disconnected", (await self.read_event(a, "update"))["data"])
+        await a.close()
+        self.assertNotIn(A, self.service.sessions)
+        self.assertNotIn(self.resume_tokens[a], self.service.tokens)
+        self.assertIn({"disconnect": A}, self.callbacks)
+
+    async def test_browser_headers_and_asset_allowlist(self):
+        async with self.client.get("/") as response:
+            self.assertEqual(response.status, 200)
+            policy = response.headers["Content-Security-Policy"]
+            self.assertIn("wss://voice.example.test", policy)
+            self.assertNotIn(" wss:;", policy)
+            self.assertNotIn("unsafe-inline", policy)
+            self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
+            self.assertIn("camera=()", response.headers["Permissions-Policy"])
+        for asset, status in (("voice-level.js", 200), ("server.py", 404), ("byond_node.sock.auth", 404)):
+            async with self.client.get("/" + asset) as response:
+                self.assertEqual(response.status, status)
 
     async def test_no_microphone_can_receive_in_both_peer_orderings(self):
         for listener, speaker in ((A, B), (B, A)):
@@ -227,7 +313,7 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
                 await listening.close()
                 self.assertEqual(await self.read_event(talking, "loc"), {"none": 1})
                 # Reconnecting with no microphone restores listening, not speaking.
-                listening = await self.connect(token, has_microphone=False)
+                listening = await self.connect(self.resume_tokens[listening], has_microphone=False)
                 self.assertEqual((await self.read_event(talking, "loc"))["modes"], {listener: "talk"})
                 self.assertEqual(self.service.graph[listener]["modes"], {speaker: "listen"})
                 await listening.close()
@@ -350,7 +436,10 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
                 "--byond-pid", str(os.getpid()), "--config", str(config), "--socket", str(pipe),
                 stdout=asyncio.subprocess.DEVNULL, stderr=None)
             try:
-                self.assertEqual((await asyncio.wait_for(callbacks.get(), 5))["service_started"], 1)
+                started = await asyncio.wait_for(callbacks.get(), 5)
+                self.assertEqual(started["service_started"], 1)
+                auth_file = Path(str(pipe) + ".auth")
+                self.assertEqual(started["callback_key"], auth_file.read_text())
                 self.assertEqual(pipe.stat().st_mode & 0o777, 0o700)
                 # Simulate the BYOND native library splitting a JSON stream across writes.
                 _, writer = await asyncio.open_unix_connection(pipe)
@@ -363,6 +452,7 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
                 await writer.wait_closed()
                 registered = await asyncio.wait_for(callbacks.get(), 5)
                 self.assertEqual(registered["registered"], A)
+                self.assertEqual(registered["callback_key"], started["callback_key"])
                 self.assertEqual(len(registered["sessionId"]), 64)
                 async with ClientSession() as client:
                     async with client.get(f"http://127.0.0.1:{port}/voicechat.html") as response:
@@ -377,6 +467,7 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
                 await writer.wait_closed()
                 self.assertEqual(await asyncio.wait_for(process.wait(), 5), 0)
                 self.assertFalse(pipe.exists())
+                self.assertFalse(auth_file.exists())
             finally:
                 if process.returncode is None:
                     process.kill()
