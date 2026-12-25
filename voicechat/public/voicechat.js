@@ -39,6 +39,7 @@ let testSource = null;
 let delayNode = null;
 let volumeThreshold = DEFAULT_VOLUME_THRESHOLD;
 let sinkId = null; // Output device ID
+let selectedInput = null; // Keep a deliberate input choice only in this tab.
 let darkMode = true;
 
 // Consume the URL fragment once. A rotating reconnect credential lives only in this tab.
@@ -157,7 +158,8 @@ function toggleRoomStatus(inRange) {
 }
 
 function updateStatus(message) {
-    ui('status').innerText = message;
+    // Location updates can arrive several times a second. Avoid repeating a live announcement.
+    if (ui('status').textContent !== message) ui('status').innerText = message;
 }
 
 function renderControls() {
@@ -238,6 +240,7 @@ function stopLocalStream() {
 function listenWithoutMicrophone(message = 'Listening only. Enable your microphone whenever you want to talk.') {
     ++micRequestId;
     requestMicOnJoin = micPending = false;
+    selectedInput = null;
     stopLocalStream();
     micError = message;
     reportVoiceReady();
@@ -321,6 +324,7 @@ async function getMic(deviceId = null) {
         setupGainNode(localStream);
         setupVoiceActivityDetection();
         const inputTrack = rawMicTrack;
+        selectedInput = deviceId;
         inputTrack.addEventListener('ended', () => {
             if (rawMicTrack === inputTrack) listenWithoutMicrophone('Microphone disconnected. Still listening.');
         });
@@ -340,6 +344,7 @@ async function getMic(deviceId = null) {
                 NotAllowedError: 'Allow microphone access in your browser’s site settings, then try again.',
                 NotFoundError: 'No microphone found. Connect a microphone to talk.',
                 NotReadableError: 'The microphone is busy. Close other recording apps and try again.',
+                OverconstrainedError: 'Your selected microphone is unavailable. Enable the microphone to try the system default.',
             };
             listenWithoutMicrophone('Listening only. ' + (reasons[err.name] || 'Microphone unavailable. You can try again below.'));
         } else {
@@ -468,6 +473,7 @@ function startTimerVad(ctx) {
 }
 
 function handleMicLevel(rms) {
+    if (!socket?.authenticated || rawMicTrack?.readyState !== 'live') return;
     const now = Date.now();
 
     const indicator = document.getElementById('mic_test_visual_indicator');
@@ -749,7 +755,7 @@ function setupSocketHandlers() {
         reportVoiceReady();
         if (requestMicOnJoin) {
             requestMicOnJoin = false;
-            getMic();
+            getMic(selectedInput);
         } else {
             micError = micError || 'Listening only. Enable your microphone whenever you want to talk.';
             renderControls();
@@ -815,6 +821,8 @@ function setupSocketHandlers() {
 
     socket.on('disconnect', () => {
         if (rawMicTrack?.readyState === 'live') requestMicOnJoin = true;
+        // A dropped tab must never resume broadcasting a private mic test.
+        if (isMicTesting) mutedBeforeDeafen = true;
         cleanupConnections();
         setConnection('reconnecting', 'Voice is paused. Retrying automatically for up to 90 seconds.');
     });

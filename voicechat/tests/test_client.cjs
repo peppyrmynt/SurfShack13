@@ -352,6 +352,54 @@ test('private test, mute and deafen preserve the previous mute choice', async ()
     assert.equal(h.byId('settings_button').getAttribute('aria-expanded'), 'false');
 });
 
+test('a disconnect during a private test restores the selected microphone muted', async () => {
+    const devices = [];
+    const h = harness({ mediaDevices: { getUserMedia: async ({ audio }) => {
+        devices.push(audio.deviceId?.exact);
+        return new FakeStream([new FakeTrack()]);
+    } } });
+    await tick();
+    h.byId('settings_button').click();
+    await h.byId('audioInput').listeners.get('change')({ target: { value: 'headset' } });
+    h.byId('test_mic').click();
+    assert.ok(h.run('isMicTesting'));
+    h.socket.close(1006);
+    assert.equal(h.run('rawMicTrack'), null);
+    h.run('clearTimeout(socket.retryTimer); socket.connect()');
+    const next = h.sockets[1];
+    next.open();
+    h.authenticate(next, 'second-token');
+    await tick();
+    assert.deepEqual(devices, [undefined, 'headset', 'headset']);
+    assert.equal(h.run('isMicTesting'), false);
+    assert.equal(h.run('rawMicTrack.enabled'), false);
+    assert.equal(h.byId('mute_toggle').innerText, 'Unmute mic');
+    assert.equal(h.storage.size, 0);
+    h.byId('leave').click();
+});
+
+test('a missing selected microphone falls back to listening without opening another one', async () => {
+    let unplugged = false;
+    const h = harness({ mediaDevices: { getUserMedia: async ({ audio }) => {
+        if (unplugged && audio.deviceId) throw Object.assign(new Error(), { name: 'OverconstrainedError' });
+        return new FakeStream([new FakeTrack()]);
+    } } });
+    await tick();
+    await h.byId('audioInput').listeners.get('change')({ target: { value: 'headset' } });
+    h.socket.close(1006);
+    unplugged = true;
+    h.run('clearTimeout(socket.retryTimer); socket.connect()');
+    const next = h.sockets[1];
+    next.open();
+    h.authenticate(next, 'second-token');
+    await tick();
+    assert.equal(h.micRequests(), 3);
+    assert.equal(h.run('rawMicTrack'), null);
+    assert.match(h.byId('status').innerText, /selected microphone is unavailable/);
+    assert.ok(readyMessages(next).every(m => m.data.has_microphone === false));
+    h.byId('leave').click();
+});
+
 test('one-way modes and room removal stop the corresponding audio immediately', async () => {
     const h = harness({ relayOnly: true, mediaDevices: { getUserMedia: async () => new FakeStream([new FakeTrack()]) } });
     await tick();

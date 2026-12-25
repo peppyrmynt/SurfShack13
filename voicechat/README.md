@@ -11,6 +11,7 @@ This replaces the Node/Socket.IO and node-turn services with Python 3.10+ / aioh
 - **Settings** includes speaker selection where supported, microphone selection, gain, voice threshold and a private two-second delayed mic test. The test pauses incoming and outgoing voice. Closing settings stops it and restores your prior mute and deafen choices.
 - Your volume, gain, threshold and theme stay in this browser when local storage is available. The page never writes access tokens, device IDs or microphone permission to storage.
 - **Leave voice** releases the microphone and ends the session. A brief network outage pauses capture and retries for up to 90 seconds. If the tab was refreshed, closed or disconnected permanently, use **Join** again.
+- On reconnect, the tab retries the microphone you selected. If it is unavailable you keep listening until you choose to enable another mic. A disconnect during a private test leaves you muted. Mute and Deafen requests made in BYOND while offline apply before voice routes return.
 
 ## Install and run (operator)
 

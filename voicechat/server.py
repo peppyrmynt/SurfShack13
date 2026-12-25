@@ -225,6 +225,7 @@ class Session:
     pending_voice: bool = False
     voice_task: asyncio.Task | None = None
     last_failure: dict = field(default_factory=dict)
+    pending_controls: set = field(default_factory=set)
     last_ice: float = 0
     # Keep one TURN identity for this game session, including brief network drops.
     servers: list = field(default_factory=list)
@@ -329,7 +330,12 @@ class Service:
             elif cmd == "disconnect" and isinstance(code, str) and code in self.sessions:
                 await self.revoke(self.sessions[code], "Disconnected from BYOND")
             elif cmd in ("mute_mic", "deafen") and isinstance(code, str) and code in self.sessions:
-                await self.emit(self.sessions[code].ws, cmd)
+                session = self.sessions[code]
+                if session.ready:
+                    await self.emit(session.ws, cmd)
+                if not session.ready or session.ws is None or session.ws.closed:
+                    # Preserve one-way BYOND controls across a brief network drop.
+                    session.pending_controls.add(cmd)
             elif cmd == "mute_userCode":
                 source, target = data.get("userCodeFiring"), data.get("userCodeMuting")
                 if isinstance(source, str) and source in self.sessions and isinstance(target, str):
@@ -382,6 +388,13 @@ class Service:
             changed = not session.ready or session.has_microphone != has_microphone
             session.has_microphone = has_microphone
             if not session.ready:
+                # Apply mute before deafen so undeafening cannot undo a requested mute.
+                for control in ("mute_mic", "deafen"):
+                    if control in session.pending_controls:
+                        await self.emit(ws, control)
+                if ws.closed:
+                    return
+                session.pending_controls.clear()
                 session.ready = True
                 session.expires = math.inf
                 self.background(self.notify({"confirmed": code}))

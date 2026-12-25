@@ -282,6 +282,22 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.resume_tokens[a], self.service.tokens)
         self.assertIn({"disconnect": A}, self.callbacks)
 
+    async def test_in_game_mute_and_deafen_wait_for_reconnect(self):
+        a = await self.connect(await self.register(A))
+        await a.close()
+        for control in ("deafen", "mute_mic", "mute_mic"):
+            await self.service.game_command({"cmd": control, "userCode": A})
+        self.assertEqual(self.service.sessions[A].pending_controls, {"mute_mic", "deafen"})
+        ws = await self.client.ws_connect("/ws", headers={"Origin": CFG["public_url"]})
+        await ws.send_json({"event": "join", "data": {"sessionId": self.resume_tokens[a]}})
+        await self.read_event(ws, "ice_servers")
+        await ws.send_json({"event": "voice_ready", "data": {"has_microphone": True}})
+        await self.read_event(ws, "mute_mic")
+        await self.read_event(ws, "deafen")
+        await self.read_event(ws, "loc")
+        self.assertFalse(self.service.sessions[A].pending_controls)
+        await ws.close()
+
     async def test_browser_headers_and_asset_allowlist(self):
         async with self.client.get("/") as response:
             self.assertEqual(response.status, 200)
