@@ -389,11 +389,21 @@
 	COOLDOWN_RESET(profile, overclock_active)
 	TEST_ASSERT_EQUAL(profile.automation_rate(), 2, "Boost expires")
 	TEST_ASSERT(profile.start_challenge("cargo_embargo"), "New cargo drill starts")
+	TEST_ASSERT_EQUAL(profile.balance, 75, "Cargo drill starts with enough punches for a Ripley")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.buy_upgrade("loader"), "Cargo drill permits Ripley")
+	TEST_ASSERT_EQUAL(profile.balance, 0, "The allowed purchase consumes the seed wallet")
+	// Test the restriction with enough punches to afford a Gygax, rather
+	// than rejecting the purchase simply because the wallet is empty.
+	profile.gain(2000)
 	COOLDOWN_RESET(profile, action_cooldown)
 	TEST_ASSERT(!profile.buy_upgrade("fabricator"), "Combat exosuits are blocked during cargo embargo")
-	TEST_ASSERT(profile.buy_upgrade("loader"), "Cargo drill permits Ripley")
+	TEST_ASSERT_EQUAL(profile.balance, 2000, "Rejected requisition does not deduct punches")
+	TEST_ASSERT(!profile.punch_chappy(), "Rejected requisitions still enforce the action cooldown")
 	COOLDOWN_RESET(profile, action_cooldown)
-	TEST_ASSERT(!profile.activate_overclock(), "Drills cannot overclock")
+	COOLDOWN_RESET(profile, overclock_cooldown)
+	TEST_ASSERT_EQUAL(profile.overclock_charge, 100, "Overclock charge remains available entering the drill")
+	TEST_ASSERT(!profile.activate_overclock(), "Drills cannot overclock even with a full charge")
 	profile.overclock_charge = 10
 	TEST_ASSERT(profile.punch_chappy(), "Cargo drill permits manual punches")
 	TEST_ASSERT_EQUAL(profile.overclock_charge, 10, "Drill punches cannot charge overclock")
