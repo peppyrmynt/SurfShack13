@@ -3,6 +3,7 @@
 	var/list/pda_types = list(
 		/obj/item/modular_computer/pda,
 		/obj/item/modular_computer/pda/assistant,
+		/obj/item/modular_computer/pda/clear,
 		/obj/item/modular_computer/pda/syndicate_contract_uplink,
 	)
 	for(var/pda_type as anything in pda_types)
@@ -10,7 +11,7 @@
 		var/datum/computer_file/program/chappy_puncher/game = locate() in test_pda.stored_files
 		TEST_ASSERT_NOTNULL(game, "[pda_type] must preload Slappy Chappy")
 		TEST_ASSERT_EQUAL(game.size, 0, "Slappy Chappy must take no PDA storage")
-		TEST_ASSERT_EQUAL(game.filedesc, "Slappy Chappy", "Every PDA displays the new game title")
+		TEST_ASSERT_EQUAL(game.filedesc, "Slappy Chappy Autoclicker TM", "Every PDA displays the new game title")
 		TEST_ASSERT_EQUAL(game.filename, "chappypuncher", "The stable program ID preserves compatibility")
 
 		var/used_storage = test_pda.used_capacity
@@ -606,3 +607,22 @@
 	belly.reagents.add_reagent(/datum/reagent/consumable/pwr_game, 5)
 	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Profile still loads normally")
 	TEST_ASSERT_EQUAL(reloaded.click_value(), 1, "The drink bonus is never saved in the profile")
+
+/datum/unit_test/chappy_puncher_prison_vendor/Run()
+	// Verify the real mapped vendor inventories on each station under CI.
+	for(var/obj/machinery/vending/sustenance/vendor in GLOB.vending_machines_to_restock)
+		var/in_perma = vendor.type == /obj/machinery/vending/sustenance && istype(get_area(vendor), /area/station/security/prison)
+		var/datum/data/vending_product/pda_record
+		for(var/datum/data/vending_product/record as anything in vendor.product_records)
+			if(record.product_path == /obj/item/modular_computer/pda/clear)
+				pda_record = record
+				break
+		if(!in_perma)
+			TEST_ASSERT_NULL(pda_record, "Other sustenance vendors do not stock prison PDAs")
+			continue
+		TEST_ASSERT_NOTNULL(pda_record, "Permanent brig's Sustenance Vendor stocks clear PDAs")
+		TEST_ASSERT_EQUAL(pda_record.max_amount, 6, "Stock enough PDAs for the prison wing")
+		TEST_ASSERT_EQUAL(pda_record.custom_price, 50, "The PDA costs 50 credits")
+		TEST_ASSERT_EQUAL(vendor.payment_department, NO_FREEBIES, "The prison price has no department discount")
+		vendor.reset_prices(vendor.product_records, vendor.coin_records)
+		TEST_ASSERT_EQUAL(pda_record.custom_price, 50, "The prison price remains fixed after an economy refresh")

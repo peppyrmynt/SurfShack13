@@ -794,7 +794,7 @@ export function NtosChappyPuncher() {
     <NtosWindow width={440} height={650}>
       <NtosWindow.Content scrollable>
         <Section
-          title="Slappy Chappy · NT Robotics"
+          title="Slappy Chappy Autoclicker TM"
           buttons={<Box color="label">Rank {prestige_rank}</Box>}
         >
           <Stack align="center">

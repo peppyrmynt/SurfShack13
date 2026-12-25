@@ -19,9 +19,9 @@
 
 /datum/computer_file/program/chappy_puncher
 	filename = "chappypuncher"
-	filedesc = "Slappy Chappy"
+	filedesc = "Slappy Chappy Autoclicker TM"
 	downloader_category = PROGRAM_CATEGORY_GAMES
-	extended_desc = "Donksoft presents Slappy Chappy, an NT Robotics exosuit training simulator! Pulverize the Chappy training target, order simulated mechs from Supply, and synthesize Super Matter Cores. Training records carry over between shifts."
+	extended_desc = "Donksoft presents Slappy Chappy Autoclicker TM, an NT Robotics exosuit training simulator! Pulverize the Chappy training target, order simulated mechs from Supply, and synthesize Super Matter Cores. Training records carry over between shifts."
 	program_open_overlay = "arcade"
 	program_flags = PROGRAM_ON_NTNET_STORE
 	can_run_on_flags = PROGRAM_PDA
