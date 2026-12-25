@@ -75,6 +75,7 @@ type Data = {
   per_click: number;
   gaming_level: string;
   gaming_bonus: number;
+  pwr_game_bonus: number;
   saving: BooleanLike;
   doubloons_per_prestige: number;
   account_doubloons?: number;
@@ -739,6 +740,7 @@ export function NtosChappyPuncher() {
     per_click,
     gaming_level,
     gaming_bonus,
+    pwr_game_bonus,
     saving,
     account_doubloons,
     pending_doubloons,
@@ -865,6 +867,7 @@ export function NtosChappyPuncher() {
               <Box color="label">
                 Gaming: {gaming_level} · +{gaming_bonus}/click
               </Box>
+              {pwr_game_bonus > 0 && <Box color="good">Pwr Game: +1/click</Box>}
               {!challenge && hunt_wins > 0 && (
                 <Box color="good">Hunt bonus: +{hunt_wins}/click</Box>
               )}

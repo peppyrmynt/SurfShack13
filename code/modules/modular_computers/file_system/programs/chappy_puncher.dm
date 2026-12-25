@@ -88,10 +88,12 @@
 		return data
 
 	var/gaming_level = user.mind?.get_skill_level(/datum/skill/gaming) || SKILL_LEVEL_NONE
+	var/pwr_bonus = profile.pwr_game_bonus(user)
 	data["available"] = TRUE
 	data["balance"] = profile.balance
 	data["balance_cap"] = CHAPPY_PUNCHER_MAX_BALANCE
-	data["per_click"] = profile.click_value(gaming_level)
+	data["per_click"] = profile.click_value(gaming_level, pwr_bonus)
+	data["pwr_game_bonus"] = pwr_bonus
 	data["gaming_level"] = SSskills.level_names[gaming_level]
 	data["gaming_bonus"] = profile.gaming_bonus(gaming_level)
 	data["saving"] = profile.saving
@@ -167,7 +169,7 @@
 			// Local tab and quantity controls have no server state to refresh.
 			return FALSE
 		if("punch")
-			if(!profile.punch_chappy(ui.user.mind?.get_skill_level(/datum/skill/gaming) || SKILL_LEVEL_NONE))
+			if(!profile.punch_chappy(ui.user.mind?.get_skill_level(/datum/skill/gaming) || SKILL_LEVEL_NONE, ui.user))
 				return FALSE
 			profile.train_gaming(ui.user)
 			// The bag animation is local. Coalesce rapid punch updates, while
@@ -358,7 +360,15 @@
 		return 0
 	return clamp(gaming_level, SKILL_LEVEL_NONE, SKILL_LEVEL_LEGENDARY) - SKILL_LEVEL_NONE
 
-/datum/chappy_puncher_profile/proc/click_value(gaming_level = SKILL_LEVEL_NONE)
+/// The bonus belongs to the current living pilot and lasts only while Pwr Game
+/// is in their stomach or bloodstream. No additional database fields or timers.
+/datum/chappy_puncher_profile/proc/pwr_game_bonus(mob/user)
+	if(challenge_id || !isliving(user))
+		return 0
+	var/mob/living/player = user
+	return (player.reagents && player.has_reagent(/datum/reagent/consumable/pwr_game)) ? 1 : 0
+
+/datum/chappy_puncher_profile/proc/click_value(gaming_level = SKILL_LEVEL_NONE, pwr_bonus = 0)
 	if(!can_punch())
 		return 0
 	var/value = 1 + levels["gloves"]
@@ -366,6 +376,7 @@
 		value += 2 * perk_levels["actuators"]
 		value = round(value * (100 + 5 * prestige_rank) / 100)
 		value += hunt_wins
+		value += pwr_bonus ? 1 : 0
 	return value + gaming_bonus(gaming_level)
 
 /// Industrial fleets get a free retrofit every five levels, up to four times base output.
@@ -512,13 +523,13 @@
 		player.played_game()
 
 /// Balance changes and cooldowns are shared among all PDAs used by this account.
-/datum/chappy_puncher_profile/proc/punch_chappy(gaming_level = SKILL_LEVEL_NONE)
+/datum/chappy_puncher_profile/proc/punch_chappy(gaming_level = SKILL_LEVEL_NONE, mob/player = null)
 	if(!loaded || saving || !can_punch() || !COOLDOWN_FINISHED(src, action_cooldown))
 		return FALSE
 	COOLDOWN_START(src, action_cooldown, 0.1 SECONDS)
 	if(balance >= CHAPPY_PUNCHER_MAX_BALANCE)
 		return FALSE
-	var/value = click_value(gaming_level)
+	var/value = click_value(gaming_level, pwr_game_bonus(player))
 	if(account_ckey)
 		SSmodular_computers.chappy_manual_clicks[account_ckey] = (SSmodular_computers.chappy_manual_clicks[account_ckey] ? SSmodular_computers.chappy_manual_clicks[account_ckey] : 0) + 1
 	else

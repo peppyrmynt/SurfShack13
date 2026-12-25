@@ -577,3 +577,32 @@
 	profile.dirty = FALSE
 	TEST_ASSERT(!profile.produce(2), "A capped wallet skips passive production")
 	TEST_ASSERT(!profile.dirty, "Capped production must not schedule a write")
+
+/datum/unit_test/chappy_puncher_pwr_game/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	var/mob/living/carbon/human/player = allocate(/mob/living/carbon/human/consistent)
+	var/obj/item/organ/stomach/belly = player.get_organ_slot(ORGAN_SLOT_STOMACH)
+	TEST_ASSERT_NOTNULL(belly, "The test pilot needs a stomach")
+	TEST_ASSERT_EQUAL(profile.pwr_game_bonus(player), 0, "No bonus without Pwr Game")
+	belly.reagents.add_reagent(/datum/reagent/consumable/pwr_game, 5)
+	TEST_ASSERT_EQUAL(profile.pwr_game_bonus(player), 1, "Drinking Pwr Game grants one extra punch")
+	belly.reagents.add_reagent(/datum/reagent/consumable/pwr_game, 10)
+	TEST_ASSERT_EQUAL(profile.pwr_game_bonus(player), 1, "More Pwr Game cannot stack the bonus")
+	TEST_ASSERT(profile.punch_chappy(SKILL_LEVEL_NONE, player), "Manual punch with Pwr Game succeeds")
+	TEST_ASSERT_EQUAL(profile.balance, 2, "One base punch and one beverage bonus")
+	TEST_ASSERT_EQUAL(profile.manual_clicks_remaining(), 4999, "The bonus still consumes exactly one manual click")
+	TEST_ASSERT_EQUAL(profile.overclock_charge, 1, "The bonus cannot charge overclock twice")
+	TEST_ASSERT(!profile.punch_chappy(SKILL_LEVEL_NONE, player), "The drink does not bypass the click cooldown")
+	TEST_ASSERT_EQUAL(profile.click_value(SKILL_LEVEL_LEGENDARY, profile.pwr_game_bonus(player)), 8, "The bonus stacks additively with Gaming")
+	profile.levels["loader"] = 1
+	TEST_ASSERT_EQUAL(profile.passive_rate(), 1, "Pwr Game does not affect automated production")
+	profile.challenge_id = "bare_fists"
+	TEST_ASSERT_EQUAL(profile.pwr_game_bonus(player), 0, "Certification drills ignore external bonuses")
+	TEST_ASSERT_EQUAL(profile.click_value(SKILL_LEVEL_NONE, 1), 1, "A drill cannot receive the drink bonus")
+	profile.challenge_id = ""
+	belly.reagents.remove_reagent(/datum/reagent/consumable/pwr_game, 15)
+	TEST_ASSERT_EQUAL(profile.pwr_game_bonus(player), 0, "The bonus expires when the drink is gone")
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	belly.reagents.add_reagent(/datum/reagent/consumable/pwr_game, 5)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Profile still loads normally")
+	TEST_ASSERT_EQUAL(reloaded.click_value(), 1, "The drink bonus is never saved in the profile")
