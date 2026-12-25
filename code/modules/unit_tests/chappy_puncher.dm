@@ -252,7 +252,7 @@
 	for(var/z_level in SSmapping.levels_by_trait(ZTRAIT_CENTCOM))
 		TEST_ASSERT_EQUAL(chappy_puncher_z_multiplier(z_level), 0.5, "CentCom has half production")
 	var/obj/structure/closet/locker = allocate(/obj/structure/closet)
-	var/mob/living/carbon/human/player = allocate(/mob/living/carbon/human)
+	var/mob/living/carbon/human/player = allocate(/mob/living/carbon/human/consistent)
 	player.forceMove(locker)
 	TEST_ASSERT_EQUAL(chappy_puncher_production_multiplier(player), 0, "Being inside a locker stops automation")
 	player.forceMove(get_turf(locker))
