@@ -237,7 +237,8 @@ class Service:
         self.tokens.pop(session.token, None)
         if session.voice_task:
             session.voice_task.cancel()
-        if session.ws:
+        # Older aiohttp sessions are mappings and can be falsy while connected.
+        if session.ws is not None:
             await self.status(session.ws, message)
             await session.ws.close(code=4001, message=b"session ended")
         await self.publish()
@@ -293,7 +294,7 @@ class Service:
     async def flush_voice(self, session):
         await asyncio.sleep(max(0, .15 - (time.monotonic() - session.last_voice)))
         async with self.lock:
-            if self.sessions.get(session.code) is not session or not session.ws:
+            if self.sessions.get(session.code) is not session or session.ws is None or session.ws.closed:
                 return
             active = session.pending_voice
             if active != session.voice:
@@ -335,7 +336,7 @@ class Service:
             if not isinstance(target, str) or target not in self.graph.get(code, {}).get("peers", {}):
                 return
             other = self.sessions.get(target)
-            if not other or not other.ws:
+            if other is None or other.ws is None or other.ws.closed:
                 return
             if event == "peer_failed":
                 now = time.monotonic()
@@ -392,7 +393,7 @@ class Service:
                 old = session.ws
                 session.ws, session.ready, session.last_packet = ws, False, None
                 session.has_microphone = False
-                if old and old is not ws:
+                if old is not None and old is not ws:
                     if session.voice_task:
                         session.voice_task.cancel()
                         session.voice_task = None

@@ -10,8 +10,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from aiohttp import ClientSession, WSMsgType
+from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -191,6 +192,22 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
         await a2.close()
         await b.close()
 
+    async def test_replacing_live_tab_and_revoking_closes_socket(self):
+        token = await self.register(A)
+        old = await self.connect(token)
+        replacement = await self.connect(token)
+        self.assertIn("another tab", (await self.read_event(old, "update"))["data"])
+        closed = await asyncio.wait_for(old.receive(), 3)
+        self.assertEqual(closed.type, WSMsgType.CLOSE)
+        self.assertEqual(closed.data, 4001)
+        self.assertIsNotNone(self.service.sessions[A].ws)
+        await self.service.game_command({"cmd": "disconnect", "userCode": A})
+        self.assertIn("BYOND", (await self.read_event(replacement, "update"))["data"])
+        closed = await asyncio.wait_for(replacement.receive(), 3)
+        self.assertEqual(closed.type, WSMsgType.CLOSE)
+        self.assertEqual(closed.data, 4001)
+        self.assertNotIn(token, self.service.tokens)
+
     async def test_no_microphone_can_receive_in_both_peer_orderings(self):
         for listener, speaker in ((A, B), (B, A)):
             with self.subTest(listener=listener):
@@ -289,6 +306,17 @@ class SignalingTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(voice), 2)
         self.assertTrue(voice[-1]["active"])
         await a.close()
+
+
+class LegacyWebSocketTests(SignalingTests):
+    async def asyncSetUp(self):
+        # aiohttp 3.8 (Debian 12 / TGS) derives truthiness from an empty
+        # response metadata mapping, even when the WebSocket is connected.
+        # Exercise that behavior on modern aiohttp as well.
+        truthiness = patch.object(web.WebSocketResponse, "__bool__", lambda self: bool(len(self)), create=True)
+        truthiness.start()
+        self.addCleanup(truthiness.stop)
+        await super().asyncSetUp()
 
 
 class ProcessTests(unittest.IsolatedAsyncioTestCase):
