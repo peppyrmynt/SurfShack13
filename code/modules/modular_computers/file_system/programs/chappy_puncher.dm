@@ -14,6 +14,8 @@
 #define CHAPPY_PUNCHER_HUNT_DURATION (60 SECONDS)
 #define CHAPPY_PUNCHER_RETROFIT_STEP 5
 #define CHAPPY_PUNCHER_MAX_RETROFITS 3
+/// Bound the number of in-flight periodic SQL checkpoints.
+#define CHAPPY_PUNCHER_CHECKPOINT_BATCH 16
 
 /datum/computer_file/program/chappy_puncher
 	filename = "chappypuncher"
@@ -42,7 +44,7 @@
 
 /datum/computer_file/program/chappy_puncher/process_tick(seconds_per_tick)
 	// Only the most recently used copy can produce for this account.
-	if(!running_profile?.loaded || running_profile.running_program != src || !SSticker.IsRoundInProgress() || !computer?.enabled)
+	if(!running_profile?.loaded || running_profile.saving || running_profile.balance >= CHAPPY_PUNCHER_MAX_BALANCE || running_profile.running_program != src || !SSticker.IsRoundInProgress() || !computer?.enabled)
 		return
 	var/client/owner = GLOB.directory[running_profile.account_ckey]
 	var/mob/player = owner?.mob
@@ -97,13 +99,15 @@
 	data["account_doubloons"] = user.client.prefs?.metacoins
 	data["pending_doubloons"] = profile.pending_doubloons()
 	var/production_multiplier = chappy_puncher_production_multiplier(user)
-	data["per_second"] = profile.automation_rate() * production_multiplier
-	data["base_per_second"] = profile.passive_rate() * production_multiplier
+	var/fleet = profile.fleet_rate()
+	var/base_rate = profile.passive_rate(fleet)
+	data["per_second"] = profile.automation_rate(base_rate) * production_multiplier
+	data["base_per_second"] = base_rate * production_multiplier
 	data["overclock_charge"] = profile.overclock_charge
 	data["overclock_charge_target"] = CHAPPY_PUNCHER_OVERCLOCK_CHARGE
 	data["overclock_active_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, overclock_active) / 10)
 	data["overclock_cooldown_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, overclock_cooldown) / 10)
-	data["can_overclock"] = production_multiplier > 0 && profile.can_overclock()
+	data["can_overclock"] = production_multiplier > 0 && profile.can_overclock(base_rate)
 	data["production_multiplier"] = production_multiplier
 	data["hunts"] = profile.hunt_specs
 	data["hunt_wins"] = profile.hunt_wins
@@ -113,8 +117,8 @@
 	data["hunt_stage"] = profile.hunt_stage
 	data["hunt_armor"] = profile.hunt_armor
 	data["hunt_health"] = profile.hunt_health
-	data["can_hunt"] = production_multiplier > 0 && profile.can_start_hunt()
-	data["upgrades"] = profile.upgrade_data()
+	data["can_hunt"] = production_multiplier > 0 && profile.can_start_hunt(base_rate)
+	data["upgrades"] = profile.upgrade_data(fleet)
 	data["can_punch"] = profile.can_punch()
 	data["manual_clicks_remaining"] = profile.manual_clicks_remaining()
 	data["manual_click_limit"] = CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT
@@ -150,7 +154,8 @@
 	if(!profile?.loaded)
 		return FALSE
 	// Only known button actions can produce the local console typing sound.
-	if(action in list("button_sound", "punch", "overclock", "start_hunt", "retreat", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge"))
+	var/static/list/sound_actions = list("button_sound", "punch", "overclock", "start_hunt", "retreat", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge")
+	if(action in sound_actions)
 		if(COOLDOWN_FINISHED(profile, typing_cooldown))
 			COOLDOWN_START(profile, typing_cooldown, 0.1 SECONDS)
 			ui.user.playsound_local(get_turf(computer), SFX_TERMINAL_TYPE, 25, FALSE)
@@ -159,11 +164,17 @@
 
 	switch(action)
 		if("button_sound")
-			return TRUE
+			// Local tab and quantity controls have no server state to refresh.
+			return FALSE
 		if("punch")
 			if(!profile.punch_chappy(ui.user.mind?.get_skill_level(/datum/skill/gaming) || SKILL_LEVEL_NONE))
 				return FALSE
 			profile.train_gaming(ui.user)
+			// The bag animation is local. Coalesce rapid punch updates, while
+			// ordinary periodic TGUI updates deliver the final balance.
+			if(!COOLDOWN_FINISHED(profile, punch_ui_cooldown))
+				return FALSE
+			COOLDOWN_START(profile, punch_ui_cooldown, 0.3 SECONDS)
 			return TRUE
 		if("overclock")
 			return chappy_puncher_production_multiplier(ui.user) > 0 && profile.activate_overclock()
@@ -215,6 +226,9 @@
 	/// Manual limit for isolated, non-database unit-test profiles.
 	var/manual_clicks_this_round = 0
 	COOLDOWN_DECLARE(typing_cooldown)
+	COOLDOWN_DECLARE(punch_ui_cooldown)
+	/// Next ordinary checkpoint attempt; prestige and shutdown bypass this timer.
+	COOLDOWN_DECLARE(checkpoint_due)
 	/// Round-local boost charged by accepted normal-mode punches. Never serialized.
 	var/overclock_charge = 0
 	COOLDOWN_DECLARE(overclock_active)
@@ -335,7 +349,7 @@
 	if(challenge_id == "autopilot")
 		return upgrade_id != "gloves"
 	if(challenge_id == "cargo_embargo")
-		return upgrade_id in list("gloves", "loader", "conveyor")
+		return upgrade_id == "gloves" || upgrade_id == "loader" || upgrade_id == "conveyor"
 	return TRUE
 
 /// Gaming contributes to manual punches only; all challenge runs ignore this bonus.
@@ -382,11 +396,11 @@
 	return rate
 
 /// A hunt uses the normal run, with no extra currency, offline time or separate wallet.
-/datum/chappy_puncher_profile/proc/can_start_hunt()
+/datum/chappy_puncher_profile/proc/can_start_hunt(rate = null)
 	if(!loaded || saving || challenge_id || hunt_wins >= length(hunt_specs) || !COOLDOWN_FINISHED(src, hunt_timer))
 		return FALSE
 	var/list/target = hunt_specs[hunt_wins + 1]
-	return balance < CHAPPY_PUNCHER_MAX_BALANCE && manual_clicks_remaining() >= target["stages"] * target["armor"] && passive_rate() > 0
+	return balance < CHAPPY_PUNCHER_MAX_BALANCE && manual_clicks_remaining() >= target["stages"] * target["armor"] && (isnull(rate) ? passive_rate() : rate) > 0
 
 /datum/chappy_puncher_profile/proc/start_hunt()
 	if(!can_start_hunt() || !COOLDOWN_FINISHED(src, action_cooldown))
@@ -425,14 +439,15 @@
 	unlock_achievement(target["id"], TRUE)
 
 /// The boost uses world time only, and cannot generate punches without live PDA ticks.
-/datum/chappy_puncher_profile/proc/automation_rate()
-	var/rate = passive_rate()
+/datum/chappy_puncher_profile/proc/automation_rate(rate = null)
+	if(isnull(rate))
+		rate = passive_rate()
 	if(!challenge_id && !COOLDOWN_FINISHED(src, overclock_active))
 		return rate * 1.5
 	return rate
 
-/datum/chappy_puncher_profile/proc/can_overclock()
-	return loaded && !saving && !challenge_id && overclock_charge >= CHAPPY_PUNCHER_OVERCLOCK_CHARGE && COOLDOWN_FINISHED(src, overclock_cooldown) && passive_rate() > 0 && balance < CHAPPY_PUNCHER_MAX_BALANCE
+/datum/chappy_puncher_profile/proc/can_overclock(rate = null)
+	return loaded && !saving && !challenge_id && overclock_charge >= CHAPPY_PUNCHER_OVERCLOCK_CHARGE && COOLDOWN_FINISHED(src, overclock_cooldown) && (isnull(rate) ? passive_rate() : rate) > 0 && balance < CHAPPY_PUNCHER_MAX_BALANCE
 
 /datum/chappy_puncher_profile/proc/activate_overclock()
 	if(!can_overclock() || !COOLDOWN_FINISHED(src, action_cooldown))
@@ -466,13 +481,13 @@
 	run_earned = run_earned_millions >= CHAPPY_PUNCHER_MAX_RANK ? 0 : run_earned % CHAPPY_PUNCHER_PRESTIGE_TARGET
 	lifetime_earned = min(CHAPPY_PUNCHER_MAX_STAT, lifetime_earned + earned)
 	dirty = TRUE
-	refresh_achievements()
+	refresh_earning_achievements()
 	return TRUE
 
 /// Only actual powered PDA processing ticks generate automatic punches. No wall clock
 /// or saved timestamps, and no catch-up on login, reconnection or a new round.
 /datum/chappy_puncher_profile/proc/produce(seconds_per_tick, multiplier = 1)
-	if(!loaded || saving || !isnum(seconds_per_tick) || seconds_per_tick <= 0 || !(multiplier in list(0.5, 1)))
+	if(!loaded || saving || balance >= CHAPPY_PUNCHER_MAX_BALANCE || !isnum(seconds_per_tick) || seconds_per_tick <= 0 || (multiplier != 0.5 && multiplier != 1))
 		return FALSE
 	var/rate = automation_rate()
 	if(!rate)
@@ -517,7 +532,7 @@
 	return gain(value)
 
 /// Quote only affordable levels, using the same routine for display and transactions.
-/datum/chappy_puncher_profile/proc/upgrade_quote(upgrade_id, quantity)
+/datum/chappy_puncher_profile/proc/upgrade_quote(upgrade_id, quantity, list/bulk_quotes = null)
 	var/count = 0
 	var/total = 0
 	if(upgrade_allowed(upgrade_id))
@@ -528,7 +543,19 @@
 				break
 			total += cost
 			count++
-	return list("count" = count, "total" = total)
+			if(bulk_quotes)
+				if(count == 1)
+					bulk_quotes["one"] = list("count" = count, "total" = total)
+				else if(count == 5)
+					bulk_quotes["five"] = list("count" = count, "total" = total)
+	var/list/quote = list("count" = count, "total" = total)
+	if(bulk_quotes)
+		if(!bulk_quotes["one"])
+			bulk_quotes["one"] = quote
+		if(!bulk_quotes["five"])
+			bulk_quotes["five"] = quote
+		bulk_quotes["max"] = quote
+	return quote
 
 /datum/chappy_puncher_profile/proc/buy_upgrade(upgrade_id, quantity = null)
 	if(!loaded || saving || !istext(upgrade_id) || !(upgrade_id in upgrade_specs) || !COOLDOWN_FINISHED(src, action_cooldown))
@@ -556,9 +583,10 @@
 	refresh_achievements()
 	return TRUE
 
-/datum/chappy_puncher_profile/proc/upgrade_data()
+/datum/chappy_puncher_profile/proc/upgrade_data(base = null)
 	var/list/data = list()
-	var/base = fleet_rate()
+	if(isnull(base))
+		base = fleet_rate()
 	var/current = passive_rate(base)
 	for(var/upgrade_id in upgrade_specs)
 		var/list/spec = upgrade_specs[upgrade_id]
@@ -567,6 +595,8 @@
 		if(spec["passive"] && level < max_upgrade_level(upgrade_id) && upgrade_allowed(upgrade_id))
 			var/next_fleet = base - chassis_rate(upgrade_id, level) + chassis_rate(upgrade_id, level + 1)
 			next_gain = passive_rate(next_fleet) - current
+		var/list/quotes = list()
+		upgrade_quote(upgrade_id, max_upgrade_level(upgrade_id), quotes)
 		data += list(list(
 			"id" = upgrade_id,
 			"name" = spec["name"],
@@ -577,9 +607,9 @@
 			"next_gain" = next_gain,
 			"retrofit_multiplier" = retrofit_multiplier(upgrade_id, level),
 			"allowed" = upgrade_allowed(upgrade_id),
-			"one" = upgrade_quote(upgrade_id, 1),
-			"five" = upgrade_quote(upgrade_id, 5),
-			"max" = upgrade_quote(upgrade_id, max_upgrade_level(upgrade_id)),
+			"one" = quotes["one"],
+			"five" = quotes["five"],
+			"max" = quotes["max"],
 		))
 	return data
 
@@ -676,6 +706,7 @@
 	reset_run(challenge_specs[challenge_id]["seed"])
 	if(challenge_id == "low_power")
 		levels["fabricator"] = 1
+	refresh_achievements()
 	return TRUE
 
 /datum/chappy_puncher_profile/proc/finish_challenge(claim_reward)
@@ -714,14 +745,18 @@
 		achievements += id
 		dirty = TRUE
 
-/datum/chappy_puncher_profile/proc/refresh_achievements()
+/// Called on the hot production path; equipment and rank cannot change here.
+/datum/chappy_puncher_profile/proc/refresh_earning_achievements()
 	unlock_achievement("first_punch", lifetime_clicks >= 1)
 	unlock_achievement("hundred_clicks", lifetime_clicks >= 100)
 	unlock_achievement("thousand", lifetime_earned >= 1000)
-	unlock_achievement("automation", passive_rate() > 0)
 	unlock_achievement("hundred_thousand", lifetime_earned >= 100000)
 	unlock_achievement("million", lifetime_earned >= 1000000)
 	unlock_achievement("ten_million", lifetime_earned >= 10000000)
+
+/datum/chappy_puncher_profile/proc/refresh_achievements()
+	refresh_earning_achievements()
+	unlock_achievement("automation", passive_rate() > 0)
 	for(var/id in upgrade_specs)
 		if(levels[id] >= max_upgrade_level(id))
 			unlock_achievement("max_equipment", TRUE)
@@ -935,6 +970,7 @@
 	loading = FALSE
 	if(loaded)
 		ever_loaded = TRUE
+		COOLDOWN_START(src, checkpoint_due, rand(1, 12) * 5 SECONDS)
 		refresh_achievements()
 		// Refresh the very same wallet cache used by the pre-game store.
 		var/client/owner = GLOB.directory[account_ckey]
@@ -948,6 +984,7 @@
 	if(!loaded || saving || !dirty || !account_ckey || !SSdbcore.IsConnected() || (!shutdown && SSdbcore.shutting_down))
 		return FALSE
 	saving = TRUE
+	COOLDOWN_START(src, checkpoint_due, 1 MINUTES)
 	if(pending_prestiges < 0 || pending_prestiges > CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES || prestige_rank > CHAPPY_PUNCHER_MAX_RANK || (!!pending_prestiges != !!pending_round_id))
 		saving = FALSE
 		stack_trace("Invalid Chappy Puncher pending prestige for [account_ckey]")
@@ -1085,15 +1122,43 @@
 		INVOKE_ASYNC(profile, TYPE_PROC_REF(/datum/chappy_puncher_profile, load_database))
 	return profile
 
+/// Only ordinary checkpoints are staggered. End-of-round and shutdown flushes
+/// still commit all dirty profiles, and prestige still checkpoints immediately.
+/datum/chappy_puncher_profile/proc/checkpoint_ready()
+	return loaded && dirty && !saving && COOLDOWN_FINISHED(src, checkpoint_due)
+
 /datum/controller/subsystem/modular_computers/proc/save_chappy_puncher_profiles(shutdown = FALSE)
+	if(shutdown)
+		for(var/key in chappy_puncher_profiles)
+			var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[key]
+			profile.save_profile(TRUE)
+		return
+	var/profile_count = length(chappy_puncher_profiles)
+	if(!profile_count || SSdbcore.shutting_down)
+		return
+	var/budget = CHAPPY_PUNCHER_CHECKPOINT_BATCH
 	for(var/key in chappy_puncher_profiles)
 		var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[key]
-		if(!profile.dirty || profile.saving)
+		if(profile.saving)
+			budget--
+	if(budget <= 0)
+		return
+	// Rotate through the account list so an unusually large population cannot
+	// continually delay the same accounts. No per-profile timers are allocated.
+	var/checked_connection = FALSE
+	for(var/offset in 1 to profile_count)
+		chappy_checkpoint_cursor = chappy_checkpoint_cursor % profile_count + 1
+		var/key = chappy_puncher_profiles[chappy_checkpoint_cursor]
+		var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[key]
+		if(!profile.checkpoint_ready())
 			continue
-		if(shutdown)
-			profile.save_profile(TRUE)
-		else
-			INVOKE_ASYNC(profile, TYPE_PROC_REF(/datum/chappy_puncher_profile, save_profile))
+		if(!checked_connection)
+			if(!SSdbcore.IsConnected())
+				return
+			checked_connection = TRUE
+		INVOKE_ASYNC(profile, TYPE_PROC_REF(/datum/chappy_puncher_profile, save_profile))
+		if(--budget <= 0)
+			return
 
 #undef CHAPPY_PUNCHER_MAX_BALANCE
 #undef CHAPPY_PUNCHER_MAX_LEVEL
@@ -1109,3 +1174,4 @@
 #undef CHAPPY_PUNCHER_HUNT_DURATION
 #undef CHAPPY_PUNCHER_RETROFIT_STEP
 #undef CHAPPY_PUNCHER_MAX_RETROFITS
+#undef CHAPPY_PUNCHER_CHECKPOINT_BATCH

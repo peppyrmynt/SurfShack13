@@ -531,3 +531,47 @@
 	TEST_ASSERT(reloaded.load_saved_data(json_decode(snapshot)), "Reload after a hunt")
 	TEST_ASSERT_EQUAL(reloaded.hunt_wins, 0, "The next shift resets the hunt bonus")
 	TEST_ASSERT("colossus" in reloaded.achievements, "The final medal persists")
+
+/datum/unit_test/chappy_puncher_performance/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	// Shared quotes must match individual transactions even for restricted
+	// equipment, partial purchases, discounts, and level caps.
+	for(var/mode in list("", "bare_fists", "autopilot", "low_power", "cargo_embargo"))
+		profile.challenge_id = mode
+		profile.perk_levels["logistics"] = 3
+		profile.levels["loader"] = 4
+		profile.levels["marauder"] = 6
+		for(var/wallet in list(0, 75, 1000, 100000, 10000000))
+			profile.balance = wallet
+			for(var/list/entry as anything in profile.upgrade_data())
+				var/id = entry["id"]
+				var/list/one = profile.upgrade_quote(id, 1)
+				var/list/five = profile.upgrade_quote(id, 5)
+				var/list/all_levels = profile.upgrade_quote(id, profile.max_upgrade_level(id))
+				TEST_ASSERT_EQUAL(entry["one"]["count"], one["count"], "Single quote count matches")
+				TEST_ASSERT_EQUAL(entry["one"]["total"], one["total"], "Single quote cost matches")
+				TEST_ASSERT_EQUAL(entry["five"]["count"], five["count"], "Five quote count matches")
+				TEST_ASSERT_EQUAL(entry["five"]["total"], five["total"], "Five quote cost matches")
+				TEST_ASSERT_EQUAL(entry["max"]["count"], all_levels["count"], "Max quote count matches")
+				TEST_ASSERT_EQUAL(entry["max"]["total"], all_levels["total"], "Max quote cost matches")
+	profile.challenge_id = ""
+	profile.reset_run(0)
+	profile.dirty = FALSE
+	TEST_ASSERT(!profile.checkpoint_ready(), "Clean profiles never need periodic SQL updates")
+	TEST_ASSERT(profile.punch_chappy(), "Accepted punch earns normally")
+	TEST_ASSERT("first_punch" in profile.achievements, "Earning path still unlocks click milestones")
+	TEST_ASSERT(profile.checkpoint_ready(), "Dirty profile is due")
+	COOLDOWN_START(profile, checkpoint_due, 1 MINUTES)
+	TEST_ASSERT(!profile.checkpoint_ready(), "Checkpoint interval coalesces writes")
+	COOLDOWN_RESET(profile, checkpoint_due)
+	profile.saving = TRUE
+	TEST_ASSERT(!profile.checkpoint_ready(), "An in-flight save cannot be queued twice")
+	profile.saving = FALSE
+	profile.loaded = FALSE
+	TEST_ASSERT(!profile.checkpoint_ready(), "An unloaded snapshot cannot be written")
+	profile.loaded = TRUE
+	TEST_ASSERT(profile.checkpoint_ready(), "Due loaded snapshot can be queued again")
+	profile.balance = 10000000
+	profile.dirty = FALSE
+	TEST_ASSERT(!profile.produce(2), "A capped wallet skips passive production")
+	TEST_ASSERT(!profile.dirty, "Capped production must not schedule a write")
