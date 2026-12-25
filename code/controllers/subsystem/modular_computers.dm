@@ -31,6 +31,11 @@ SUBSYSTEM_DEF(modular_computers)
 
 	/// Shared Chappy Puncher database profiles, keyed by authenticated account/character slot.
 	var/list/datum/chappy_puncher_profile/chappy_puncher_profiles = list()
+	/// Accepted manual punches per authenticated account this shift.
+	var/list/chappy_manual_clicks = list()
+	/// Round-end settlement/report must run exactly once.
+	var/chappy_round_settled = FALSE
+	var/chappy_round_report
 
 /datum/controller/subsystem/modular_computers/Initialize()
 	build_software_lists()

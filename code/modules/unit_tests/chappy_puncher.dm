@@ -91,13 +91,13 @@
 	TEST_ASSERT_EQUAL(profile.balance, 175, "Correct remaining wallet after purchase")
 	COOLDOWN_RESET(profile, action_cooldown)
 	TEST_ASSERT(!profile.prestige(), "Cannot prestige before threshold")
-	profile.gain(499000)
+	profile.gain(1999000)
 	TEST_ASSERT_EQUAL(profile.prestige_reward(), 2, "Prestige reward depends on generated punches, not wallet")
 	TEST_ASSERT(profile.prestige(), "Eligible run should prestige")
 	TEST_ASSERT_EQUAL(profile.cores, 2, "Prestige awards Super Matter Cores")
 	TEST_ASSERT_EQUAL(profile.balance, 0, "Prestige resets wallet")
 	TEST_ASSERT_EQUAL(profile.levels["loader"], 0, "Prestige resets automation")
-	TEST_ASSERT_EQUAL(profile.lifetime_earned, 500000, "Prestige preserves lifetime stats")
+	TEST_ASSERT_EQUAL(profile.lifetime_earned, 2000000, "Prestige preserves lifetime stats")
 	TEST_ASSERT_EQUAL(profile.prestige_rank, 1, "Prestige increases rank")
 	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 100, "One prestige earns exactly 100 Doubloons even when it yields two cores")
 	profile.paid_rank = 1
@@ -183,6 +183,53 @@
 	TEST_ASSERT_EQUAL(migrated.run_earned, 475, "Migration reconstructs known historical earnings")
 	TEST_ASSERT(migrated.dirty, "Migrated profile should be checkpointed")
 
+/datum/unit_test/chappy_puncher_prestige_threshold/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT_EQUAL(profile.prestige_target_millions(), 1, "First core requires one million punches")
+	profile.gain(999999)
+	TEST_ASSERT(!profile.prestige(), "One punch short of first prestige")
+	profile.gain(1)
+	TEST_ASSERT(profile.prestige(), "One million generated punches enables prestige")
+	TEST_ASSERT_EQUAL(profile.prestige_target_millions(), 2, "Second prestige requires two million punches")
+	COOLDOWN_RESET(profile, action_cooldown)
+	profile.gain(1999999)
+	TEST_ASSERT(!profile.prestige(), "One punch short of second prestige")
+	profile.gain(1)
+	TEST_ASSERT(profile.prestige(), "Two million generated punches enables second prestige")
+	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 200, "Two prestiges have two pending rewards")
+	TEST_ASSERT_EQUAL(profile.prestige_target_millions(), 3, "Third prestige requires three million punches")
+
+	profile.prestige_rank = 99
+	profile.run_earned_millions = 99
+	profile.run_earned = 999999
+	profile.balance = 0
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(!profile.prestige(), "Precisely one punch short of 100 million")
+	profile.gain(1)
+	TEST_ASSERT_EQUAL(profile.run_earned_millions, 100, "100 million is represented exactly")
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Large totals persist")
+	TEST_ASSERT_EQUAL(reloaded.run_earned_millions, 100, "Large totals reload exactly")
+	TEST_ASSERT(reloaded.prestige(), "Final rank is attainable")
+	TEST_ASSERT_EQUAL(reloaded.prestige_rank, 100, "Final prestige rank")
+	TEST_ASSERT(!reloaded.prestige(), "Prestige remains capped at rank 100")
+
+/datum/unit_test/chappy_puncher_manual_limit/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	profile.manual_clicks_this_round = 4999
+	TEST_ASSERT_EQUAL(profile.manual_clicks_remaining(), 1, "One manual punch remains")
+	TEST_ASSERT(profile.punch_chappy(), "Final allowed manual click succeeds")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(!profile.punch_chappy(), "Manual clicks are limited server-side")
+	profile.reset_run(0)
+	TEST_ASSERT(!profile.punch_chappy(), "Resetting a run doesn't reset the shift limit")
+	TEST_ASSERT(profile.start_challenge("bare_fists"), "Can still enter a challenge")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(!profile.punch_chappy(), "Challenge cannot bypass the shift limit")
+	TEST_ASSERT(profile.finish_challenge(FALSE), "Return to normal training")
+	profile.levels["loader"] = 1
+	TEST_ASSERT(profile.produce(2), "Automation remains available after the limit")
+
 /// Runtime database test; writes only a synthetic account in the disposable CI database.
 /datum/unit_test/chappy_puncher_database
 	var/test_ckey
@@ -203,6 +250,8 @@
 
 	// Run assertions in a helper so early assertion failures still clean up.
 	check_database_profiles()
+
+	SSmodular_computers.chappy_manual_clicks -= test_ckey
 
 	// Only remove the exact synthetic account that this test inserted.
 	query = SSdbcore.NewQuery(
@@ -228,23 +277,54 @@
 	stale.account_slot = 1
 	TEST_ASSERT(stale.load_database(), "Load the same revision into a second profile")
 
-	first.gain(500000)
-	TEST_ASSERT(first.prestige(), "Prestige commits the profile and account wallet")
-	TEST_ASSERT_EQUAL(first.pending_doubloons(), 0, "Prestige payment is confirmed")
-	TEST_ASSERT_EQUAL(first.paid_rank, 1, "Persisted paid rank advances once")
-	stale.gain(500000)
+	TEST_ASSERT(GLOB.round_id, "CI has an initialized database round")
+	first.gain(1000000)
+	TEST_ASSERT(first.prestige(), "Prestige checkpoints without crediting the account")
+	TEST_ASSERT_EQUAL(first.pending_doubloons(), 100, "Prestige reward is pending")
+	TEST_ASSERT_EQUAL(first.paid_rank, 0, "Paid rank stays unchanged mid-round")
+	TEST_ASSERT_EQUAL(first.pending_round_id, GLOB.round_id, "Reward is bound to the server round")
+	stale.gain(1000000)
 	stale.prestige()
 	TEST_ASSERT(!stale.loaded, "A stale revision must be rejected, not overwrite or pay again")
 	TEST_ASSERT(stale.load_database(), "Reload the authoritative database profile")
 	TEST_ASSERT_EQUAL(stale.prestige_rank, 1, "No duplicate prestige was committed")
-	TEST_ASSERT_EQUAL(stale.paid_rank, 1, "No duplicate payout was committed")
+	TEST_ASSERT_EQUAL(stale.paid_rank, 0, "No payout was committed")
+
+	COOLDOWN_RESET(first, action_cooldown)
+	first.gain(2000000)
+	TEST_ASSERT(first.prestige(), "Multiple prestiges can accumulate in one round")
+	TEST_ASSERT_EQUAL(first.pending_doubloons(), 200, "Both same-round rewards are pending")
 
 	var/datum/chappy_puncher_profile/second_slot = allocate(/datum/chappy_puncher_profile)
 	second_slot.account_ckey = test_ckey
 	second_slot.account_slot = 2
 	TEST_ASSERT(second_slot.load_database(), "Open another character slot")
 	TEST_ASSERT_EQUAL(second_slot.prestige_rank, 0, "Character slots have independent profiles")
+	second_slot.gain(1000000)
+	TEST_ASSERT(second_slot.prestige(), "Another slot can earn its own payout")
+	TEST_ASSERT_EQUAL(read_wallet(), 0, "The actual account wallet remains unchanged during the round")
 
+	// Exercise the atomic settlement used exclusively by the round-end callback.
+	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, 1, "0", 0, 2), "A different round cannot release rewards")
+	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, 1, GLOB.round_id, 0, 1), "Stale earned rank cannot release rewards")
+	TEST_ASSERT(settle_chappy_puncher_prestige(test_ckey, 1, GLOB.round_id, 0, 2), "Round-end settlement pays both prestiges")
+	TEST_ASSERT_EQUAL(read_wallet(), 200, "Exactly 100 Doubloons per prestige")
+	TEST_ASSERT(!settle_chappy_puncher_prestige(test_ckey, 1, GLOB.round_id, 0, 2), "Repeated payout cannot credit twice")
+	TEST_ASSERT(settle_chappy_puncher_prestige(test_ckey, 2, GLOB.round_id, 0, 1), "Disconnected second slot can be settled")
+	TEST_ASSERT_EQUAL(read_wallet(), 300, "All slots pay the same account wallet")
+	TEST_ASSERT(first.load_database(), "Reload settled profile")
+	TEST_ASSERT_EQUAL(first.paid_rank, 2, "Paid rank advances only at settlement")
+	TEST_ASSERT_EQUAL(first.pending_doubloons(), 0, "No pending reward after settlement")
+	TEST_ASSERT_NULL(first.pending_round_id, "Pending round clears only at settlement")
+
+	SSmodular_computers.chappy_manual_clicks[test_ckey] = 4999
+	COOLDOWN_RESET(first, action_cooldown)
+	TEST_ASSERT(first.punch_chappy(), "The final manual click is accepted on the first slot")
+	COOLDOWN_RESET(second_slot, action_cooldown)
+	TEST_ASSERT(!second_slot.punch_chappy(), "Another slot cannot bypass the same account limit")
+	SSmodular_computers.chappy_manual_clicks -= test_ckey
+
+/datum/unit_test/chappy_puncher_database/proc/read_wallet()
 	var/datum/db_query/query = SSdbcore.NewQuery(
 		"SELECT metacoins FROM [format_table_name("player")] WHERE ckey = :ckey",
 		list("ckey" = test_ckey),
@@ -253,16 +333,4 @@
 	if(query.Execute() && query.NextRow())
 		coins = text2num("[query.item[1]]")
 	qdel(query)
-	TEST_ASSERT_EQUAL(coins, 100, "Only one 100-Doubloon payout, independent of awarded cores")
-
-	second_slot.gain(250000)
-	TEST_ASSERT(second_slot.prestige(), "Another slot can earn its own payout")
-	query = SSdbcore.NewQuery(
-		"SELECT metacoins FROM [format_table_name("player")] WHERE ckey = :ckey",
-		list("ckey" = test_ckey),
-	)
-	coins = -1
-	if(query.Execute() && query.NextRow())
-		coins = text2num("[query.item[1]]")
-	qdel(query)
-	TEST_ASSERT_EQUAL(coins, 200, "Both slots pay into the same authenticated account wallet")
+	return coins

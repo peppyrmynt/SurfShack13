@@ -2,17 +2,29 @@ Any time you make a change to the schema files, remember to increment the databa
 
 Make sure to also update `DB_MAJOR_VERSION` and `DB_MINOR_VERSION`, which can be found in `code/__DEFINES/subsystem.dm`.
 
-The latest database version is 5.29; The query to update the schema revision table is:
+The latest database version is 5.30; The query to update the schema revision table is:
 
 ```sql
-INSERT INTO `schema_revision` (`major`, `minor`) VALUES (5, 29);
+INSERT INTO `schema_revision` (`major`, `minor`) VALUES (5, 30);
 ```
 or
 
 ```sql
-INSERT INTO `SS13_schema_revision` (`major`, `minor`) VALUES (5, 29);
+INSERT INTO `SS13_schema_revision` (`major`, `minor`) VALUES (5, 30);
 ```
 In any query remember to add a prefix to the table names if you use one.
+-----------------------------------------------------
+Version 5.30, 25 December 2026, Surf Shack
+Track outstanding Chappy Puncher rank rewards in the existing bounded profile row. Existing ranks were already paid; do not credit them again.
+
+```sql
+ALTER TABLE `chappy_puncher`
+  ADD COLUMN `earned_rank` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  ADD COLUMN `pending_round_id` INT UNSIGNED DEFAULT NULL,
+  ADD KEY `chappy_pending_round` (`pending_round_id`);
+UPDATE `chappy_puncher` SET `earned_rank` = `paid_rank`;
+```
+
 -----------------------------------------------------
 Version 5.29, 25 December 2026, Surf Shack
 Add one bounded Chappy Puncher profile per account and character slot. A revision and paid-rank marker ensure the profile and Doubloon payout can be committed atomically. No click history is stored.

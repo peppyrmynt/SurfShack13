@@ -723,7 +723,10 @@ CREATE TABLE `chappy_puncher` (
   `profile_data` VARCHAR(4096) NOT NULL,
   `revision` INT UNSIGNED NOT NULL DEFAULT 0,
   `paid_rank` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
-  PRIMARY KEY (`ckey`, `character_slot`)
+  `earned_rank` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  `pending_round_id` INT UNSIGNED DEFAULT NULL,
+  PRIMARY KEY (`ckey`, `character_slot`),
+  KEY `chappy_pending_round` (`pending_round_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;

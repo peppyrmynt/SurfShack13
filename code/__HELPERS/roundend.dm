@@ -231,6 +231,8 @@ GLOBAL_LIST_INIT(achievements_unlocked, list())
 			C?.give_award(/datum/award/achievement/misc/speed_round, C?.mob)
 		HandleRandomHardcoreScore(C)
 
+	SSmodular_computers.chappy_round_report = SSmodular_computers.settle_chappy_puncher_round()
+
 	var/popcount = gather_roundend_feedback()
 	display_report(popcount)
 
@@ -333,6 +335,7 @@ GLOBAL_LIST_INIT(achievements_unlocked, list())
 	parts += market_report()
 	//Player Achievements
 	parts += cheevo_report()
+	parts += SSmodular_computers.chappy_round_report
 
 	list_clear_nulls(parts)
 

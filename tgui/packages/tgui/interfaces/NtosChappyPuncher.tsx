@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -73,7 +73,10 @@ type Data = {
   pending_doubloons: number;
   per_second: number;
   can_punch: BooleanLike;
+  manual_clicks_remaining: number;
+  manual_click_limit: number;
   run_earned: number;
+  run_earned_millions: number;
   run_clicks: number;
   lifetime_earned: number;
   lifetime_clicks: number;
@@ -82,6 +85,7 @@ type Data = {
   max_rank: number;
   prestige_target: number;
   prestige_reward: number;
+  prestige_waiting_for_round_end: BooleanLike;
   cores: number;
   challenge_id: string;
   upgrades: Upgrade[];
@@ -171,10 +175,68 @@ function SuperMatterSprite(props: { size?: number }) {
   );
 }
 
+// Button.Confirm normally fires its callback only on the second click.
+// Play the typing sound on the first click too without submitting the action.
+function TypingConfirm({
+  onClick,
+  confirmContent,
+  content,
+  ...props
+}: {
+  onClick: () => void;
+  confirmContent: string;
+  content: string;
+  color?: string;
+  icon?: string;
+  fluid?: boolean;
+  disabled?: boolean;
+}) {
+  const { act } = useBackend<Data>();
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <Button
+      {...props}
+      color={confirming ? 'bad' : props.color}
+      content={confirming ? confirmContent : content}
+      onBlur={() => setConfirming(false)}
+      onClick={() => {
+        if (confirming) {
+          setConfirming(false);
+          onClick();
+        } else {
+          setConfirming(true);
+          act('button_sound');
+        }
+      }}
+    />
+  );
+}
+
 export function NtosChappyPuncher() {
   const { act, data } = useBackend<Data>();
   const [tab, setTab] = useState<Tab>('Robotics');
   const [quantity, setQuantity] = useState<Quantity>('1');
+  const [punchFrame, setPunchFrame] = useState(0);
+  const punchTimer = useRef<ReturnType<typeof setInterval> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => clearInterval(punchTimer.current), []);
+  const punch = () => {
+    // The in-world gym equipment animation has 11 frames, each 1 decisecond.
+    clearInterval(punchTimer.current);
+    setPunchFrame(1);
+    let frame = 1;
+    punchTimer.current = setInterval(() => {
+      frame++;
+      if (frame > 11) {
+        clearInterval(punchTimer.current);
+        setPunchFrame(0);
+      } else {
+        setPunchFrame(frame);
+      }
+    }, 100);
+    act('punch');
+  };
   const {
     available,
     message,
@@ -190,7 +252,10 @@ export function NtosChappyPuncher() {
     pending_doubloons,
     per_second,
     can_punch,
-    run_earned,
+    manual_clicks_remaining,
+    manual_click_limit,
+    run_earned: run_earned_remainder,
+    run_earned_millions,
     run_clicks,
     lifetime_earned,
     lifetime_clicks,
@@ -199,6 +264,7 @@ export function NtosChappyPuncher() {
     max_rank,
     prestige_target,
     prestige_reward,
+    prestige_waiting_for_round_end,
     cores,
     challenge_id,
     upgrades,
@@ -217,6 +283,7 @@ export function NtosChappyPuncher() {
     );
   }
 
+  const run_earned = run_earned_millions * 1_000_000 + run_earned_remainder;
   const challenge = challenges.find((entry) => entry.id === challenge_id);
   const activeMech = [...upgrades]
     .reverse()
@@ -249,7 +316,10 @@ export function NtosChappyPuncher() {
                     <Stack.Item>
                       <DmIcon
                         icon="icons/obj/fluff/gym_equipment.dmi"
-                        icon_state="punchingbag"
+                        icon_state={
+                          punchFrame ? 'punchingbag-punch' : 'punchingbag'
+                        }
+                        frame={punchFrame || 1}
                         width="52px"
                         height="52px"
                         fallback={
@@ -283,7 +353,10 @@ export function NtosChappyPuncher() {
                 </Stack.Item>
               </Stack>
               <Box color="good">
-                Account Doubloons: {format(account_doubloons ?? 0)}
+                Account Doubloons:{' '}
+                {typeof account_doubloons !== 'number'
+                  ? 'Unavailable'
+                  : format(account_doubloons)}
               </Box>
               <Box color="label">
                 Gaming: {gaming_level} · +{gaming_bonus}/click
@@ -296,17 +369,30 @@ export function NtosChappyPuncher() {
             fontSize="18px"
             icon="hand-fist"
             disabled={!!saving || !can_punch || balance >= balance_cap}
-            onClick={() => act('punch')}
+            onClick={punch}
           >
             {can_punch
               ? 'Punch Chappy (+' + format(per_click) + ')'
-              : 'Manual controls disabled'}
+              : manual_clicks_remaining === 0
+                ? 'Manual punch limit reached'
+                : 'Manual controls disabled'}
           </Button>
+          <Box color="label" mt={1}>
+            Manual punches this shift:{' '}
+            {format(manual_click_limit - manual_clicks_remaining)}/
+            {format(manual_click_limit)}
+          </Box>
+          {manual_clicks_remaining === 0 && (
+            <NoticeBox>
+              Manual punch limit reached for this shift. Your automated mechs
+              can still generate punches.
+            </NoticeBox>
+          )}
           {!!saving && <Box color="label">Saving progress...</Box>}
           {!!pending_doubloons && (
             <NoticeBox>
-              {format(pending_doubloons)} Doubloons pending database
-              confirmation. Saving will retry automatically.
+              {format(pending_doubloons)} Doubloons earned, payable at round
+              end.
             </NoticeBox>
           )}
           {balance >= balance_cap && (
@@ -344,7 +430,10 @@ export function NtosChappyPuncher() {
             <Tabs.Tab
               key={entry}
               selected={tab === entry}
-              onClick={() => setTab(entry)}
+              onClick={() => {
+                setTab(entry);
+                act('button_sound');
+              }}
             >
               {entry}
             </Tabs.Tab>
@@ -357,7 +446,10 @@ export function NtosChappyPuncher() {
               <Button
                 key={amount}
                 selected={quantity === amount}
-                onClick={() => setQuantity(amount)}
+                onClick={() => {
+                  setQuantity(amount);
+                  act('button_sound');
+                }}
               >
                 {amount === 'max' ? 'Max' : '×' + amount}
               </Button>
@@ -434,7 +526,8 @@ export function NtosChappyPuncher() {
                 {format(run_earned)} / {format(prestige_target)}
               </ProgressBar>
               <Box color="good" bold mt={1}>
-                {doubloons_per_prestige} account Doubloons per prestige
+                {doubloons_per_prestige} account Doubloons per prestige, paid at
+                round end.
               </Box>
               <Stack align="center" mt={1}>
                 <Stack.Item>
@@ -446,7 +539,7 @@ export function NtosChappyPuncher() {
                   drills.
                 </Stack.Item>
               </Stack>
-              <Button.Confirm
+              <TypingConfirm
                 fluid
                 color="average"
                 icon="rotate"
@@ -465,6 +558,12 @@ export function NtosChappyPuncher() {
               />
               {!!challenge && (
                 <Box color="label">Return to normal training to prestige.</Box>
+              )}
+              {!!prestige_waiting_for_round_end && (
+                <NoticeBox>
+                  Previous shift rewards are awaiting round-end settlement.
+                  Prestige will unlock after they are settled.
+                </NoticeBox>
               )}
             </Section>
             <Section
@@ -535,7 +634,7 @@ export function NtosChappyPuncher() {
                 >
                   Claim reward and return
                 </Button>
-                <Button.Confirm
+                <TypingConfirm
                   fluid
                   color="bad"
                   disabled={!!saving}
@@ -559,7 +658,7 @@ export function NtosChappyPuncher() {
                       </Box>
                     </Stack.Item>
                   </Stack>
-                  <Button.Confirm
+                  <TypingConfirm
                     fluid
                     disabled={!!saving || !entry.can_start}
                     color={entry.completed ? 'good' : undefined}
@@ -587,7 +686,7 @@ export function NtosChappyPuncher() {
               </Box>
               <Box>
                 Current run generated: {format(run_earned)}
-                {run_earned >= stat_cap ? '+' : ''}
+                {run_earned >= 100_000_000 ? '+' : ''}
               </Box>
               <Box>Prestiges: {prestige_rank}</Box>
               <Box>
@@ -628,7 +727,8 @@ export function NtosChappyPuncher() {
         <Box color="label" fontSize="11px">
           Training records are saved to your character slot in the NT database.
           Keep the powered PDA on your person during a shift to run automation.
-          Offline time gives no punches. Prestige awards account Doubloons.
+          Offline time gives no punches. Prestige Doubloons are deposited at
+          round end.
         </Box>
       </NtosWindow.Content>
     </NtosWindow>
