@@ -87,16 +87,15 @@ def topic_packet(data):
     return b"\x00\x83" + struct.pack("!H", len(body) + 6) + b"\0" * 5 + body + b"\0"
 
 
-def create_callback_key(path):
+def write_callback_key(path, key):
     """Share a per-launch credential with DreamDaemon without using command-line arguments."""
-    key = secrets.token_hex(32)
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False) as tmp:
-        tmp.write(key.encode("ascii"))
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False)
     try:
+        with tmp:
+            tmp.write(key.encode("ascii"))
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
-    return key
 
 
 async def notify_game(port, key, data):
@@ -573,18 +572,22 @@ async def run(args):
             existing.close()
             await existing.wait_closed()
             raise RuntimeError("Voicechat service already running")
+    key_path = path.with_name(path.name + ".auth")
+    callback_key = secrets.token_hex(32)
+    service = Service(cfg, lambda data: notify_game(args.byond_port, callback_key, data))
     old_umask = os.umask(0o077)
     try:
         server = await asyncio.start_unix_server(service.game_socket, path=path)
     finally:
         os.umask(old_umask)
-    key_path = path.with_name(path.name + ".auth")
-    callback_key = create_callback_key(key_path)
-    service = Service(cfg, lambda data: notify_game(args.byond_port, callback_key, data))
     runner = web.AppRunner(service.app(), access_log=None)
+    published_key = False
     try:
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", args.port).start()
+        # Publish only after both listeners have bound successfully.
+        write_callback_key(key_path, callback_key)
+        published_key = True
         LOG.info("Voicechat signaling listening locally on %s; coturn configured", args.port)
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -616,10 +619,10 @@ async def run(args):
                 await service.emit(session.ws, "server-shutdown")
                 await service.revoke(session, "Voicechat stopping")
         await runner.cleanup()
-        with contextlib.suppress(FileNotFoundError):
-            path.unlink()
-        await service.notify({"service_stopped": 1})
-        key_path.unlink(missing_ok=True)
+        if published_key:
+            await service.notify({"service_stopped": 1})
+            key_path.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

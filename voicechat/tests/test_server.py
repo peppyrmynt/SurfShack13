@@ -10,14 +10,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from server import (LOCATION_TTL, RECONNECT_TTL, Service, build_graph, create_callback_key,
-                    ice_servers, load_config, signaling_payload, topic_packet)
+from server import (LOCATION_TTL, RECONNECT_TTL, Service, build_graph, ice_servers, load_config,
+                    run, signaling_payload, topic_packet, write_callback_key)
 
 CFG = {
     "public_url": "https://voice.example.test",
@@ -52,15 +53,15 @@ class ProtocolTests(unittest.TestCase):
             cfg.write_text(json.dumps({**CFG, "public_url": "https://voice.example.test:443/"}))
             self.assertEqual(load_config(cfg)["public_url"], CFG["public_url"])
 
-    def test_callback_key_is_private_and_rotates(self):
+    def test_callback_key_is_private_and_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "game.sock.auth"
-            original = create_callback_key(path)
-            self.assertEqual(path.read_text(), original)
-            self.assertEqual(len(original), 64)
+            write_callback_key(path, "a" * 64)
+            self.assertEqual(path.read_text(), "a" * 64)
             if os.name == "posix":
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-            self.assertNotEqual(create_callback_key(path), original)
+            write_callback_key(path, "b" * 64)
+            self.assertEqual(path.read_text(), "b" * 64)
 
     def test_signaling_fields(self):
         for value in (None, {}, {"type": "offer", "sdp": []}, {"type": "answer", "sdp": "audio"},
@@ -406,6 +407,45 @@ class LegacyWebSocketTests(SignalingTests):
 
 
 class ProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_service_lifecycle_without_unix_socket_support(self):
+        # Run real HTTP startup and key publication even on hosts that lack AF_UNIX.
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps(CFG))
+            auth = Path(directory) / "game.sock.auth"
+            args = SimpleNamespace(config=config, socket=Path(directory) / "game.sock",
+                                   port=0, byond_pid=os.getpid(), byond_port=0)
+            callbacks = []
+            loop = asyncio.get_running_loop()
+            pipe = None
+
+            async def start_pipe(handler, path):
+                nonlocal pipe
+                self.assertEqual(path, args.socket)
+                pipe = await asyncio.start_server(handler, "127.0.0.1", 0)
+                return pipe
+
+            async def notify(port, key, data):
+                self.assertEqual(key, auth.read_text())
+                self.assertEqual(len(key), 64)
+                callbacks.append(data)
+                if data.get("service_started"):
+                    _, writer = await asyncio.open_connection("127.0.0.1", pipe.sockets[0].getsockname()[1])
+                    writer.write(b'{"cmd":"stop_voicechat"}')
+                    await writer.drain()
+                    writer.close()
+                    await writer.wait_closed()
+
+            with (
+                patch("server.asyncio.start_unix_server", start_pipe, create=True),
+                patch("server.notify_game", notify),
+                patch.object(loop, "add_signal_handler"),
+            ):
+                await asyncio.wait_for(run(args), 5)
+            self.assertEqual(callbacks, [{"service_started": 1}, {"service_stopped": 1}])
+            self.assertFalse(auth.exists())
+            self.assertFalse(pipe.is_serving())
+
     async def test_real_unix_socket_and_byond_callbacks(self):
         try:
             with socket.socket(socket.AF_UNIX):
