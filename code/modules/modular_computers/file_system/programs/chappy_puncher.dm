@@ -16,7 +16,7 @@
 	program_open_overlay = "arcade"
 	program_flags = PROGRAM_ON_NTNET_STORE
 	can_run_on_flags = PROGRAM_PDA
-	size = 3
+	size = 0
 	tgui_id = "NtosChappyPuncher"
 	program_icon = "robot"
 

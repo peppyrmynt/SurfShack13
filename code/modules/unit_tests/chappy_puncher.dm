@@ -1,3 +1,24 @@
+/datum/unit_test/chappy_puncher_preload/Run()
+	// Cover both everyday PDAs and special PDAs that opt out of the normal app list.
+	var/list/pda_types = list(
+		/obj/item/modular_computer/pda,
+		/obj/item/modular_computer/pda/assistant,
+		/obj/item/modular_computer/pda/syndicate_contract_uplink,
+	)
+	for(var/pda_type as anything in pda_types)
+		var/obj/item/modular_computer/pda/test_pda = allocate(pda_type)
+		var/datum/computer_file/program/chappy_puncher/game = locate() in test_pda.stored_files
+		TEST_ASSERT_NOTNULL(game, "[pda_type] must preload Chappy Puncher")
+		TEST_ASSERT_EQUAL(game.size, 0, "Chappy Puncher must take no PDA storage")
+
+		var/used_storage = test_pda.used_capacity
+		TEST_ASSERT(test_pda.remove_file(game), "Chappy Puncher should remain removable")
+		TEST_ASSERT_EQUAL(test_pda.used_capacity, used_storage, "Removing the game must not change storage usage")
+
+		var/datum/computer_file/program/chappy_puncher/reinstalled = allocate(/datum/computer_file/program/chappy_puncher)
+		TEST_ASSERT(test_pda.store_file(reinstalled), "Chappy Puncher can be reinstalled")
+		TEST_ASSERT_EQUAL(test_pda.used_capacity, used_storage, "Reinstalling the game must not consume PDA storage")
+
 /datum/unit_test/chappy_puncher/Run()
 	// Account and slot must both be part of the save identity.
 	TEST_ASSERT_NOTEQUAL(chappy_puncher_save_path("testaccount", 1), chappy_puncher_save_path("testaccount", 2), "Slots must be separate")
