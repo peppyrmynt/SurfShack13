@@ -509,7 +509,7 @@
 	TEST_ASSERT_EQUAL(profile.click_value(), 1, "Hunt bonuses do not affect certification")
 	TEST_ASSERT(!profile.start_hunt(), "No hunts inside a drill")
 	TEST_ASSERT(profile.finish_challenge(FALSE), "Restore the main run")
-	for(var/target_index in 2 to 3)
+	for(var/target_index in 2 to length(profile.hunt_specs))
 		var/list/target = profile.hunt_specs[target_index]
 		COOLDOWN_RESET(profile, action_cooldown)
 		TEST_ASSERT(profile.start_hunt(), "Start the next hunt")
@@ -519,27 +519,30 @@
 			for(var/hit in 1 to target["armor"])
 				COOLDOWN_RESET(profile, action_cooldown)
 				TEST_ASSERT(profile.punch_chappy(), "Manual input breaks each plate")
-			profile.produce(2)
+			// The strongest encounter needs more than one production tick.
+			for(var/tick in 1 to ceil(target["health"] / (profile.passive_rate() * 2)))
+				profile.produce(2)
 		TEST_ASSERT_EQUAL(profile.hunt_wins, target_index, "Award one win per encounter")
 	COOLDOWN_RESET(profile, action_cooldown)
-	TEST_ASSERT(!profile.start_hunt(), "Only three clears per shift")
-	TEST_ASSERT_EQUAL(profile.click_value(), 4, "All three hunt bonuses are additive")
+	TEST_ASSERT(!profile.start_hunt(), "Only four clears per shift")
+	TEST_ASSERT_EQUAL(profile.click_value(), 5, "All four hunt bonuses are additive")
 	TEST_ASSERT_EQUAL(profile.cores, 0, "Hunts give no currency")
 	TEST_ASSERT(profile.prestige(), "A completed hunt no longer blocks prestige")
-	TEST_ASSERT_EQUAL(profile.hunt_wins, 3, "Prestige cannot farm hunts")
+	TEST_ASSERT_EQUAL(profile.hunt_wins, 4, "Prestige cannot farm hunts")
 	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 100, "Only the prestige pays Doubloons")
 	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
 	var/snapshot = profile.serialize_profile()
 	TEST_ASSERT(length(snapshot) <= 4096, "Hunt medals fit in the existing snapshot")
 	TEST_ASSERT(reloaded.load_saved_data(json_decode(snapshot)), "Reload after a hunt")
 	TEST_ASSERT_EQUAL(reloaded.hunt_wins, 0, "The next shift resets the hunt bonus")
-	TEST_ASSERT("colossus" in reloaded.achievements, "The final medal persists")
+	TEST_ASSERT("colossus" in reloaded.achievements, "The Colossus medal persists")
+	TEST_ASSERT("bubblegum" in reloaded.achievements, "The final medal persists")
 
 /datum/unit_test/chappy_puncher_performance/Run()
 	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
 	// Shared quotes must match individual transactions even for restricted
 	// equipment, partial purchases, discounts, and level caps.
-	for(var/mode in list("", "bare_fists", "autopilot", "low_power", "cargo_embargo"))
+	for(var/mode in list("", "bare_fists", "autopilot", "low_power", "cargo_embargo", "syndicate_test"))
 		profile.challenge_id = mode
 		profile.perk_levels["logistics"] = 3
 		profile.levels["loader"] = 4
@@ -626,3 +629,57 @@
 		TEST_ASSERT_EQUAL(vendor.payment_department, NO_FREEBIES, "The prison price has no department discount")
 		vendor.reset_prices(vendor.product_records, vendor.coin_records)
 		TEST_ASSERT_EQUAL(pda_record.custom_price, 50, "The prison price remains fixed after an economy refresh")
+
+/datum/unit_test/chappy_puncher_mauler/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	profile.balance = 9000000
+	TEST_ASSERT(profile.buy_upgrade("mauler"), "Buy the first Syndicate Mauler")
+	TEST_ASSERT_EQUAL(profile.balance, 8000000, "The first Mauler costs a million punches")
+	TEST_ASSERT_EQUAL(profile.passive_rate(), 6500, "Mauler produces 6,500 punches per second")
+	TEST_ASSERT_EQUAL(profile.upgrade_cost("mauler"), 4000000, "The second Mauler costs four million")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.buy_upgrade("mauler", "max"), "Buy only affordable Maulers")
+	TEST_ASSERT_EQUAL(profile.levels["mauler"], 2, "The third Mauler is not yet affordable")
+	TEST_ASSERT_EQUAL(profile.balance, 4000000, "Bulk purchase uses escalating costs")
+	profile.balance = 9000000
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.buy_upgrade("mauler", "max"), "The third Mauler fits under the wallet cap")
+	TEST_ASSERT_EQUAL(profile.levels["mauler"], 3, "The final Mauler can be purchased")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(!profile.buy_upgrade("mauler"), "Mauler level cap is enforced")
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "New Mauler levels persist")
+	TEST_ASSERT_EQUAL(reloaded.passive_rate(), 19500, "Reload preserves Mauler output")
+	var/list/old_save = json_decode(profile.serialize_profile())
+	var/list/old_levels = old_save["levels"]
+	old_levels -= "mauler"
+	TEST_ASSERT(reloaded.load_saved_data(old_save), "Older snapshots without Mauler remain compatible")
+	TEST_ASSERT_EQUAL(reloaded.levels["mauler"], 0, "Existing accounts start with no Maulers")
+
+/datum/unit_test/chappy_puncher_syndicate_test/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	profile.balance = 12345
+	profile.levels["mauler"] = 1
+	TEST_ASSERT(profile.start_challenge("syndicate_test"), "Syndicate combat-only drill starts")
+	TEST_ASSERT_EQUAL(profile.levels["mauler"], 0, "Normal Mauler is suspended")
+	TEST_ASSERT_EQUAL(profile.passive_rate(), 20, "The loaner Gygax keeps the drill playable without manual inputs")
+	TEST_ASSERT_EQUAL(profile.run_earned, 0, "Loaner does not count as generated punches")
+	profile.balance = 1000000
+	for(var/id in list("gloves", "loader", "conveyor"))
+		COOLDOWN_RESET(profile, action_cooldown)
+		TEST_ASSERT(!profile.buy_upgrade(id), "Industrial gear is restricted")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(!profile.finish_challenge(TRUE), "No reward before target")
+	TEST_ASSERT(profile.buy_upgrade("mauler"), "The challenge permits combat mechs")
+	TEST_ASSERT_EQUAL(profile.run_earned, 0, "Spending punches cannot count towards victory")
+	profile.gain(250000)
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "The active drill and suspended normal fleet persist")
+	TEST_ASSERT(reloaded.finish_challenge(TRUE), "The drill may be claimed at its goal")
+	TEST_ASSERT_EQUAL(reloaded.cores, 4, "One-time reward is four Super Matter Cores")
+	TEST_ASSERT_EQUAL(reloaded.pending_doubloons(), 0, "Challenge rewards do not grant Doubloons")
+	TEST_ASSERT_EQUAL(reloaded.balance, 12345, "Original wallet returns")
+	TEST_ASSERT_EQUAL(reloaded.levels["mauler"], 1, "Original Mauler is restored")
+	TEST_ASSERT_EQUAL(reloaded.levels["fabricator"], 0, "The loaner cannot be carried into normal training")
+	COOLDOWN_RESET(reloaded, action_cooldown)
+	TEST_ASSERT(!reloaded.start_challenge("syndicate_test"), "Cannot repeat a completed drill")

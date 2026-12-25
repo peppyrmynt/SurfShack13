@@ -138,6 +138,7 @@ const mechStates: Record<string, string> = {
   depot: 'durand',
   phazon: 'phazon',
   marauder: 'marauder',
+  mauler: 'mauler',
 };
 
 function EquipmentSprite(props: { id: string; size?: number }) {
@@ -172,6 +173,7 @@ const stationSprites: Record<string, { icon: string; state: string }> = {
   },
   cargo_embargo: { icon: 'icons/obj/storage/crates.dmi', state: 'crate' },
   limited_taps: { icon: 'icons/obj/weapons/grenade.dmi', state: 'emp' },
+  syndicate_test: { icon: 'icons/mob/rideables/mecha.dmi', state: 'mauler' },
   goliath: {
     icon: 'icons/mob/simple/lavaland/lavaland_monsters_wide.dmi',
     state: 'goliath',
@@ -183,6 +185,10 @@ const stationSprites: Record<string, { icon: string; state: string }> = {
   colossus: {
     icon: 'icons/mob/simple/lavaland/96x96megafauna.dmi',
     state: 'eva',
+  },
+  bubblegum: {
+    icon: 'icons/mob/simple/lavaland/96x96megafauna.dmi',
+    state: 'bubblegum',
   },
 };
 
@@ -293,7 +299,9 @@ function HuntBoard() {
         Medals are permanent.
       </Box>
       {!target ? (
-        <NoticeBox success>All three hunts cleared this shift.</NoticeBox>
+        <NoticeBox success>
+          All {hunts.length} hunts cleared this shift.
+        </NoticeBox>
       ) : challenge_id ? (
         <NoticeBox>Return to normal training to hunt.</NoticeBox>
       ) : (

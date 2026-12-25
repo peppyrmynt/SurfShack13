@@ -245,6 +245,7 @@
 		list("id" = "goliath", "name" = "Goliath", "stages" = 1, "armor" = 8, "health" = 250),
 		list("id" = "ash_drake", "name" = "Ash Drake", "stages" = 2, "armor" = 10, "health" = 2000),
 		list("id" = "colossus", "name" = "Colossus", "stages" = 3, "armor" = 12, "health" = 15000),
+		list("id" = "bubblegum", "name" = "Bubblegum", "stages" = 4, "armor" = 15, "health" = 45000),
 	)
 	var/loaded = TRUE
 	var/loading = FALSE
@@ -288,6 +289,7 @@
 		"depot" = list("name" = "Durand heavy combat exosuit", "base_cost" = 10000, "click" = 0, "passive" = 100),
 		"phazon" = list("name" = "Phazon phase exosuit", "base_cost" = 50000, "click" = 0, "passive" = 500, "max_level" = 12),
 		"marauder" = list("name" = "Marauder combat exosuit", "base_cost" = 250000, "click" = 0, "passive" = 2000, "max_level" = 6),
+		"mauler" = list("name" = "Syndicate Mauler exosuit", "base_cost" = 1000000, "click" = 0, "passive" = 6500, "max_level" = 3),
 	)
 
 	/// Permanent upgrades bought with Super Matter Cores.
@@ -303,6 +305,7 @@
 		"low_power" = list("name" = "Supermatter delamination drill", "description" = "One Gygax survived delamination. Supply prices double and automation runs at half output (minimum one punch/sec).", "goal" = 50000, "reward" = 3, "seed" = 0),
 		"cargo_embargo" = list("name" = "Cargo embargo drill", "description" = "Supply can only deliver APLU manipulators, Ripley and Clarke exosuits. Generate 75,000 punches without combat mechs.", "goal" = 75000, "reward" = 3, "seed" = 75),
 		"limited_taps" = list("name" = "EMP malfunction drill", "description" = "Your simulator has taken an EMP hit. Only 100 manual punches remain; invest in autonomous exosuits.", "goal" = 10000, "reward" = 2, "seed" = 0),
+		"syndicate_test" = list("name" = "Syndicate field test", "description" = "Hijack a Gygax and build a combat-only fleet. Industrial mechs and hydraulic manipulators are unavailable. Generate 250,000 punches.", "goal" = 250000, "reward" = 4, "seed" = 0),
 	)
 	var/static/list/achievement_specs = list(
 		"first_punch" = list("name" = "Robotics 101", "description" = "Punch Chappy once."),
@@ -320,7 +323,8 @@
 		"overclocked" = list("name" = "Warranty voided", "description" = "Activate an emergency overclock."),
 		"goliath" = list("name" = "Tendril breaker", "description" = "Defeat the simulated Goliath."),
 		"ash_drake" = list("name" = "Fireproof chassis", "description" = "Defeat the simulated Ash Drake."),
-		"colossus" = list("name" = "Judgement day", "description" = "Finish all three Lavaland hunts in one shift."),
+		"colossus" = list("name" = "Judgement day", "description" = "Defeat the simulated Colossus."),
+		"bubblegum" = list("name" = "Slaughter demon slayer", "description" = "Finish all four Lavaland hunts in one shift."),
 		"challenge" = list("name" = "NT certification", "description" = "Complete a challenge."),
 		"all_challenges" = list("name" = "Head of Robotics", "description" = "Complete every certification drill."),
 	)
@@ -352,6 +356,8 @@
 		return upgrade_id != "gloves"
 	if(challenge_id == "cargo_embargo")
 		return upgrade_id == "gloves" || upgrade_id == "loader" || upgrade_id == "conveyor"
+	if(challenge_id == "syndicate_test")
+		return upgrade_id == "fabricator" || upgrade_id == "depot" || upgrade_id == "phazon" || upgrade_id == "marauder" || upgrade_id == "mauler"
 	return TRUE
 
 /// Gaming contributes to manual punches only; all challenge runs ignore this bonus.
@@ -715,7 +721,7 @@
 	normal_backup = snapshot_run()
 	challenge_id = new_challenge
 	reset_run(challenge_specs[challenge_id]["seed"])
-	if(challenge_id == "low_power")
+	if(challenge_id == "low_power" || challenge_id == "syndicate_test")
 		levels["fabricator"] = 1
 	refresh_achievements()
 	return TRUE
