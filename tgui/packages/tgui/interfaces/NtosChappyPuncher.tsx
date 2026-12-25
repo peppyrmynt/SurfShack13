@@ -71,6 +71,12 @@ type Data = {
   account_doubloons?: number;
   pending_doubloons: number;
   per_second: number;
+  base_per_second: number;
+  overclock_charge: number;
+  overclock_charge_target: number;
+  overclock_active_seconds: number;
+  overclock_cooldown_seconds: number;
+  can_overclock: BooleanLike;
   production_multiplier: number;
   can_punch: BooleanLike;
   manual_clicks_remaining: number;
@@ -143,6 +149,7 @@ const stationSprites: Record<string, { icon: string; state: string }> = {
     icon: 'icons/obj/machines/engine/supermatter.dmi',
     state: 'sm_shard',
   },
+  cargo_embargo: { icon: 'icons/obj/storage/crates.dmi', state: 'crate' },
   limited_taps: { icon: 'icons/obj/weapons/grenade.dmi', state: 'emp' },
 };
 
@@ -254,6 +261,12 @@ export function NtosChappyPuncher() {
     account_doubloons,
     pending_doubloons,
     per_second,
+    base_per_second,
+    overclock_charge,
+    overclock_charge_target,
+    overclock_active_seconds,
+    overclock_cooldown_seconds,
+    can_overclock,
     production_multiplier,
     can_punch,
     manual_clicks_remaining,
@@ -288,6 +301,10 @@ export function NtosChappyPuncher() {
   }
 
   const run_earned = run_earned_millions * 1_000_000 + run_earned_remainder;
+  const punchesRemaining = Math.max(0, prestige_target - run_earned);
+  const minutesUntilPrestige = Math.ceil(
+    punchesRemaining / base_per_second / 60,
+  );
   const challenge = challenges.find((entry) => entry.id === challenge_id);
   const activeMech = [...upgrades]
     .reverse()
@@ -396,6 +413,44 @@ export function NtosChappyPuncher() {
               can still generate punches.
             </NoticeBox>
           )}
+          {!challenge && (
+            <Box mt={2}>
+              <Stack align="center">
+                <Stack.Item grow>
+                  <Box bold color={overclock_active_seconds ? 'good' : 'label'}>
+                    Emergency overclock
+                  </Box>
+                  <ProgressBar
+                    value={overclock_charge / overclock_charge_target}
+                    color={
+                      overclock_charge === overclock_charge_target
+                        ? 'good'
+                        : 'average'
+                    }
+                  >
+                    {overclock_charge}/{overclock_charge_target} manual punches
+                  </ProgressBar>
+                </Stack.Item>
+                <Stack.Item>
+                  <Button
+                    icon="bolt"
+                    color="average"
+                    disabled={!can_overclock}
+                    onClick={() => act('overclock')}
+                  >
+                    {overclock_active_seconds
+                      ? `Active: ${overclock_active_seconds}s`
+                      : overclock_cooldown_seconds
+                        ? `Cooldown: ${overclock_cooldown_seconds}s`
+                        : 'Overclock'}
+                  </Button>
+                </Stack.Item>
+              </Stack>
+              <Box color="label" fontSize="11px">
+                +50% automation for 30s; 120s cooldown. Requires a powered rig.
+              </Box>
+            </Box>
+          )}
           {!!saving && <Box color="label">Saving progress...</Box>}
           {!!pending_doubloons && (
             <NoticeBox>
@@ -415,6 +470,18 @@ export function NtosChappyPuncher() {
               <ProgressBar value={Math.min(1, run_earned / prestige_target)}>
                 {format(run_earned)} / {format(prestige_target)}
               </ProgressBar>
+              {punchesRemaining > 0 && (
+                <Box color="label" fontSize="11px">
+                  {format(punchesRemaining)} to next rank
+                  {punchesRemaining > balance_cap - balance
+                    ? ' · Requisition equipment to keep earning'
+                    : base_per_second > 0
+                      ? ' · ~' +
+                        format(minutesUntilPrestige) +
+                        ' min at base automation'
+                      : ''}
+                </Box>
+              )}
             </Box>
           )}
           {!!challenge && (

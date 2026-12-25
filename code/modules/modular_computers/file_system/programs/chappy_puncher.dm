@@ -10,6 +10,7 @@
 // Legacy migration may combine up to 255 slots of 100 pending prestiges each.
 #define CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES 25500
 #define CHAPPY_PUNCHER_MAX_CORES 10000
+#define CHAPPY_PUNCHER_OVERCLOCK_CHARGE 100
 
 /datum/computer_file/program/chappy_puncher
 	filename = "chappypuncher"
@@ -93,7 +94,13 @@
 	data["account_doubloons"] = user.client.prefs?.metacoins
 	data["pending_doubloons"] = profile.pending_doubloons()
 	var/production_multiplier = chappy_puncher_production_multiplier(user)
-	data["per_second"] = profile.passive_rate() * production_multiplier
+	data["per_second"] = profile.automation_rate() * production_multiplier
+	data["base_per_second"] = profile.passive_rate() * production_multiplier
+	data["overclock_charge"] = profile.overclock_charge
+	data["overclock_charge_target"] = CHAPPY_PUNCHER_OVERCLOCK_CHARGE
+	data["overclock_active_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, overclock_active) / 10)
+	data["overclock_cooldown_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, overclock_cooldown) / 10)
+	data["can_overclock"] = production_multiplier > 0 && profile.can_overclock()
 	data["production_multiplier"] = production_multiplier
 	data["upgrades"] = profile.upgrade_data()
 	data["can_punch"] = profile.can_punch()
@@ -128,7 +135,7 @@
 	if(!profile?.loaded)
 		return FALSE
 	// Only known button actions can produce the local console typing sound.
-	if(action in list("button_sound", "punch", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge"))
+	if(action in list("button_sound", "punch", "overclock", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge"))
 		if(COOLDOWN_FINISHED(profile, typing_cooldown))
 			COOLDOWN_START(profile, typing_cooldown, 0.1 SECONDS)
 			ui.user.playsound_local(get_turf(computer), SFX_TERMINAL_TYPE, 25, FALSE)
@@ -143,6 +150,8 @@
 				return FALSE
 			profile.train_gaming(ui.user)
 			return TRUE
+		if("overclock")
+			return chappy_puncher_production_multiplier(ui.user) > 0 && profile.activate_overclock()
 		if("buy")
 			return profile.buy_upgrade(params["upgrade"], params["quantity"])
 		if("prestige")
@@ -187,6 +196,10 @@
 	/// Manual limit for isolated, non-database unit-test profiles.
 	var/manual_clicks_this_round = 0
 	COOLDOWN_DECLARE(typing_cooldown)
+	/// Round-local boost charged by accepted normal-mode punches. Never serialized.
+	var/overclock_charge = 0
+	COOLDOWN_DECLARE(overclock_active)
+	COOLDOWN_DECLARE(overclock_cooldown)
 	var/loaded = TRUE
 	var/loading = FALSE
 	var/ever_loaded = FALSE
@@ -242,6 +255,7 @@
 		"bare_fists" = list("name" = "Assistant certification", "description" = "Robotics is out of stock. Use manual punches and APLU manipulators only. No automation.", "goal" = 1500, "reward" = 1, "seed" = 0),
 		"autopilot" = list("name" = "Silicon crew drill", "description" = "The AI has taken over the mech bay. Start with 75 punches for a Ripley. No manual punches or manipulators.", "goal" = 25000, "reward" = 2, "seed" = 75),
 		"low_power" = list("name" = "Supermatter delamination drill", "description" = "The simulated Supermatter engine has delaminated. Supply prices double and automation runs at half output (minimum one punch/sec).", "goal" = 50000, "reward" = 3, "seed" = 0),
+		"cargo_embargo" = list("name" = "Cargo embargo drill", "description" = "Supply can only deliver APLU manipulators, Ripley and Clarke exosuits. Generate 75,000 punches without combat mechs.", "goal" = 75000, "reward" = 3, "seed" = 75),
 		"limited_taps" = list("name" = "EMP malfunction drill", "description" = "Your simulator has taken an EMP hit. Only 100 manual punches remain; invest in autonomous exosuits.", "goal" = 10000, "reward" = 2, "seed" = 0),
 	)
 	var/static/list/achievement_specs = list(
@@ -255,8 +269,11 @@
 		"max_equipment" = list("name" = "Techweb complete", "description" = "Max out any equipment upgrade."),
 		"prestige" = list("name" = "Super Matter rebirth", "description" = "Prestige once."),
 		"five_prestiges" = list("name" = "Central Command commendation", "description" = "Prestige five times."),
+		"full_fleet" = list("name" = "Robotics fleet commander", "description" = "Own every automated exosuit in one normal run."),
+		"ten_prestiges" = list("name" = "Nanotrasen research director", "description" = "Prestige ten times."),
+		"overclocked" = list("name" = "Warranty voided", "description" = "Activate an emergency overclock."),
 		"challenge" = list("name" = "NT certification", "description" = "Complete a challenge."),
-		"all_challenges" = list("name" = "Head of Robotics", "description" = "Complete all four challenges."),
+		"all_challenges" = list("name" = "Head of Robotics", "description" = "Complete every certification drill."),
 	)
 
 /datum/chappy_puncher_profile/New()
@@ -284,6 +301,8 @@
 		return upgrade_id == "gloves"
 	if(challenge_id == "autopilot")
 		return upgrade_id != "gloves"
+	if(challenge_id == "cargo_embargo")
+		return upgrade_id in list("gloves", "loader", "conveyor")
 	return TRUE
 
 /// Gaming contributes to manual punches only; all challenge runs ignore this bonus.
@@ -312,6 +331,26 @@
 	if(!challenge_id)
 		rate = round(rate * (100 + 5 * prestige_rank + 20 * perk_levels["copilot"]) / 100)
 	return rate
+
+/// The boost uses world time only, and cannot generate punches without live PDA ticks.
+/datum/chappy_puncher_profile/proc/automation_rate()
+	var/rate = passive_rate()
+	if(!challenge_id && !COOLDOWN_FINISHED(src, overclock_active))
+		return rate * 1.5
+	return rate
+
+/datum/chappy_puncher_profile/proc/can_overclock()
+	return loaded && !saving && !challenge_id && overclock_charge >= CHAPPY_PUNCHER_OVERCLOCK_CHARGE && COOLDOWN_FINISHED(src, overclock_cooldown) && passive_rate() > 0 && balance < CHAPPY_PUNCHER_MAX_BALANCE
+
+/datum/chappy_puncher_profile/proc/activate_overclock()
+	if(!can_overclock() || !COOLDOWN_FINISHED(src, action_cooldown))
+		return FALSE
+	COOLDOWN_START(src, action_cooldown, 0.2 SECONDS)
+	overclock_charge = 0
+	COOLDOWN_START(src, overclock_active, 30 SECONDS)
+	COOLDOWN_START(src, overclock_cooldown, 2 MINUTES)
+	unlock_achievement("overclocked", TRUE)
+	return TRUE
 
 /datum/chappy_puncher_profile/proc/upgrade_cost(upgrade_id, level = null)
 	if(isnull(level))
@@ -343,7 +382,7 @@
 /datum/chappy_puncher_profile/proc/produce(seconds_per_tick, multiplier = 1)
 	if(!loaded || saving || !isnum(seconds_per_tick) || seconds_per_tick <= 0 || !(multiplier in list(0.5, 1)))
 		return FALSE
-	var/rate = passive_rate()
+	var/rate = automation_rate()
 	if(!rate)
 		return FALSE
 	var/production = production_remainder + rate * min(seconds_per_tick, 5) * multiplier
@@ -360,7 +399,7 @@
 		COOLDOWN_START(src, gaming_signal_cooldown, 5 SECONDS)
 		player.played_game()
 
-/// Balance changes and cooldowns are shared among all PDAs used by this character.
+/// Balance changes and cooldowns are shared among all PDAs used by this account.
 /datum/chappy_puncher_profile/proc/punch_chappy(gaming_level = SKILL_LEVEL_NONE)
 	if(!loaded || saving || !can_punch() || !COOLDOWN_FINISHED(src, action_cooldown))
 		return FALSE
@@ -374,6 +413,8 @@
 		manual_clicks_this_round++
 	run_clicks = min(CHAPPY_PUNCHER_MAX_STAT, run_clicks + 1)
 	lifetime_clicks = min(CHAPPY_PUNCHER_MAX_STAT, lifetime_clicks + 1)
+	if(!challenge_id)
+		overclock_charge = min(CHAPPY_PUNCHER_OVERCLOCK_CHARGE, overclock_charge + 1)
 	return gain(value)
 
 /// Quote only affordable levels, using the same routine for display and transactions.
@@ -448,6 +489,8 @@
 	dirty = TRUE
 
 /datum/chappy_puncher_profile/proc/reset_run(seed)
+	// End the boost without resetting the account-wide recharge cooldown.
+	COOLDOWN_RESET(src, overclock_active)
 	balance = seed
 	for(var/upgrade_id in upgrade_specs)
 		levels[upgrade_id] = 0
@@ -574,6 +617,14 @@
 			break
 	unlock_achievement("prestige", prestige_rank >= 1)
 	unlock_achievement("five_prestiges", prestige_rank >= 5)
+	unlock_achievement("ten_prestiges", prestige_rank >= 10)
+	if(!challenge_id)
+		var/full_fleet = TRUE
+		for(var/id in upgrade_specs)
+			if(upgrade_specs[id]["passive"] && !levels[id])
+				full_fleet = FALSE
+				break
+		unlock_achievement("full_fleet", full_fleet)
 	unlock_achievement("challenge", length(completed_challenges) >= 1)
 	unlock_achievement("all_challenges", length(completed_challenges) == length(challenge_specs))
 
@@ -943,3 +994,4 @@
 #undef CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES
 #undef CHAPPY_PUNCHER_MAX_CORES
 #undef CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS
+#undef CHAPPY_PUNCHER_OVERCLOCK_CHARGE
