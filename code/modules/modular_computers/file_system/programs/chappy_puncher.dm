@@ -319,14 +319,14 @@
 		"prestige" = list("name" = "Super Matter rebirth", "description" = "Prestige once."),
 		"five_prestiges" = list("name" = "Central Command commendation", "description" = "Prestige five times."),
 		"full_fleet" = list("name" = "Robotics fleet commander", "description" = "Own every automated exosuit in one normal run."),
-		"ten_prestiges" = list("name" = "Nanotrasen research director", "description" = "Prestige ten times."),
+		"ten_prestiges" = list("name" = "No Life", "description" = "Complete 10 prestiges."),
 		"overclocked" = list("name" = "Warranty voided", "description" = "Activate an emergency overclock."),
 		"goliath" = list("name" = "Tendril breaker", "description" = "Defeat the simulated Goliath."),
 		"ash_drake" = list("name" = "Fireproof chassis", "description" = "Defeat the simulated Ash Drake."),
 		"colossus" = list("name" = "Judgement day", "description" = "Defeat the simulated Colossus."),
-		"bubblegum" = list("name" = "Slaughter demon slayer", "description" = "Finish all four Lavaland hunts in one shift."),
+		"bubblegum" = list("name" = "Total Ash-Walker Death", "description" = "Defeat all four Lavaland bosses in one shift."),
 		"challenge" = list("name" = "NT certification", "description" = "Complete a challenge."),
-		"all_challenges" = list("name" = "Head of Robotics", "description" = "Complete every certification drill."),
+		"all_challenges" = list("name" = "Surf Shack: The Movie", "description" = "Complete every challenge."),
 	)
 
 /datum/chappy_puncher_profile/New()

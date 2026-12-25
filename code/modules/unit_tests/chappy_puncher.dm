@@ -523,6 +523,7 @@
 			for(var/tick in 1 to ceil(target["health"] / (profile.passive_rate() * 2)))
 				profile.produce(2)
 		TEST_ASSERT_EQUAL(profile.hunt_wins, target_index, "Award one win per encounter")
+		TEST_ASSERT_EQUAL(("bubblegum" in profile.achievements), target_index == length(profile.hunt_specs), "Total Ash-Walker Death requires all four bosses")
 	COOLDOWN_RESET(profile, action_cooldown)
 	TEST_ASSERT(!profile.start_hunt(), "Only four clears per shift")
 	TEST_ASSERT_EQUAL(profile.click_value(), 5, "All four hunt bonuses are additive")
@@ -683,3 +684,34 @@
 	TEST_ASSERT_EQUAL(reloaded.levels["fabricator"], 0, "The loaner cannot be carried into normal training")
 	COOLDOWN_RESET(reloaded, action_cooldown)
 	TEST_ASSERT(!reloaded.start_challenge("syndicate_test"), "Cannot repeat a completed drill")
+
+/datum/unit_test/chappy_puncher_achievement_milestones/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT_EQUAL(profile.achievement_specs["ten_prestiges"]["name"], "No Life", "Prestige milestone display name")
+	TEST_ASSERT_EQUAL(profile.achievement_specs["bubblegum"]["name"], "Total Ash-Walker Death", "Lavaland milestone display name")
+	TEST_ASSERT_EQUAL(profile.achievement_specs["all_challenges"]["name"], "Surf Shack: The Movie", "Challenge milestone display name")
+
+	profile.prestige_rank = 9
+	profile.refresh_achievements()
+	TEST_ASSERT(!("ten_prestiges" in profile.achievements), "Nine prestiges do not unlock No Life")
+	profile.run_earned_millions = 10
+	TEST_ASSERT(profile.prestige(), "Complete the tenth prestige")
+	TEST_ASSERT("ten_prestiges" in profile.achievements, "Ten prestiges unlock No Life")
+
+	// Simulate a player who completed every drill except the Syndicate field test.
+	for(var/id in profile.challenge_specs)
+		if(id != "syndicate_test")
+			profile.completed_challenges += id
+	profile.refresh_achievements()
+	TEST_ASSERT(!("all_challenges" in profile.achievements), "One incomplete challenge prevents Surf Shack: The Movie")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.start_challenge("syndicate_test"), "Enter the final unfinished drill")
+	profile.gain(profile.challenge_specs["syndicate_test"]["goal"])
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.finish_challenge(TRUE), "Complete every challenge")
+	TEST_ASSERT("all_challenges" in profile.achievements, "All drills unlock Surf Shack: The Movie")
+
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Reload milestone achievements")
+	TEST_ASSERT("ten_prestiges" in reloaded.achievements, "No Life persists under the existing save key")
+	TEST_ASSERT("all_challenges" in reloaded.achievements, "Surf Shack: The Movie persists under the existing save key")
