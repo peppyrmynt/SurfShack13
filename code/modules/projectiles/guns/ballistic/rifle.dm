@@ -473,7 +473,7 @@
 	lefthand_file = 'icons/mob/inhands/weapons/guns_lefthand.dmi'
 	righthand_file = 'icons/mob/inhands/weapons/guns_righthand.dmi'
 	inhand_icon_state = "sniper"
-	worn_icon_state = null
+	worn_icon_state = "sniper"
 	fire_sound = 'sound/items/weapons/gun/sniper/shot.ogg'
 	fire_sound_volume = 90
 	load_sound = 'sound/items/weapons/gun/sniper/mag_insert.ogg'
