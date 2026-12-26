@@ -39,4 +39,3 @@
 	caliber = CALIBER_50BMG
 	projectile_type = /obj/projectile/bullet/p50/mm20x138
 	icon_state = ".50"
-	newtonian_force = 1.5
