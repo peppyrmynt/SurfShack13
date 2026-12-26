@@ -116,3 +116,16 @@
 	ricochet_incidence_leeway = 90
 	ricochet_decay_damage = 1
 	ricochet_shoots_firer = FALSE
+
+/obj/projectile/bullet/p50/mm20x138
+	name = "20x138mm bullet"
+	speed = 3.5
+	range = 400
+	damage = 400
+	paralyze = 100
+	dismemberment = 50
+	catastropic_dismemberment = TRUE
+	armour_penetration = 50
+	ignore_range_hit_prone_targets = TRUE
+	object_damage = 2
+	mecha_damage = 2
