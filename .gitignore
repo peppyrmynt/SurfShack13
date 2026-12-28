@@ -256,6 +256,10 @@ rust_g64.dll
 #python
 __*__
 
+# runtime files of Voicechat.sh when started by hand
+/voicechat.pid*
+/voicechat.log*
+
 # Node.js-specific
 node_modules/
 npm-debug.log

@@ -15,14 +15,14 @@ function cleanUpExistingSocket(PIPE_PATH){
     }
 }
 
-function startByondServer(byondPort, io, shutdown_function) {
+function startByondServer(byondPort, io) {
     const ByondServer = net.createServer((stream) => {
         stream.on('data', (data) => {
             const jsonStr = data.toString('utf-8');
             try {
                 const json = JSON.parse(jsonStr);
                 // console.log('Received JSON:', json);
-                handleRequest(json, byondPort, io, shutdown_function);
+                handleRequest(json, byondPort, io);
             } catch (err) {
                 console.log(jsonStr);
                 console.error('Invalid JSON:', err);

@@ -18,6 +18,7 @@ linux_scripts:
   PreCompile.sh: tools/tgs_scripts/PreCompile.sh
   WatchdogLaunch.sh: tools/tgs_scripts/WatchdogLaunch.sh
   InstallDeps.sh: tools/tgs_scripts/InstallDeps.sh
+  Voicechat.sh: tools/tgs_scripts/Voicechat.sh
 # Same as above for Windows hosted servers
 windows_scripts:
   PreCompile.bat: tools/tgs_scripts/PreCompile.bat
