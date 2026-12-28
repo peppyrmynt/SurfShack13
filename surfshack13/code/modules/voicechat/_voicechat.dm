@@ -1,4 +1,6 @@
-#define NODE_SERVER_PATH "voicechat/node/server/main.js"
+/// TGS custom event, runs tools/tgs_scripts/Voicechat.sh
+#define VOICECHAT_TGS_EVENT "Voicechat"
+
 SUBSYSTEM_DEF(voicechat)
 	name = "Voice Chat"
 	/// faster tick times means smoother proximity. If machine is lagging, increase.
@@ -43,8 +45,7 @@ SUBSYSTEM_DEF(voicechat)
 /datum/controller/subsystem/voicechat/proc/restart()
 	send_ooc_announcement("Voicechat restarting in a few seconds, please reconnect with join")
 	disconnect_all_clients()
-	stop_node()
-	spawn(4 SECONDS) start_node()
+	start_node() //replaces the running one
 
 /datum/controller/subsystem/voicechat/proc/on_ice_failed(userCode)
 	// if(!userCode)
@@ -54,6 +55,7 @@ SUBSYSTEM_DEF(voicechat)
 	return
 
 
+/// Has TGS start node, replacing it if it is already running.
 /datum/controller/subsystem/voicechat/proc/start_node()
 	var/byond_port = world.port
 	var/node_port = CONFIG_GET(number/port_voicechat)
@@ -61,13 +63,16 @@ SUBSYSTEM_DEF(voicechat)
 	if(!byond_port || !node_port || !pid)
 		message_admins("missing variable {byond_port:[byond_port], node_port:[node_port], pid:[pid]}")
 		return FALSE
-	var/cmd = "node [NODE_SERVER_PATH] --node-port=[node_port] --byond-port=[byond_port] --byond-pid=[pid] &"
-	var/exit_code = shell(cmd)
-	if(exit_code != 0)
-		message_admins("launching node failed {exit_code: [exit_code || "null"], cmd: [cmd || "null"]}")
+
+	var/list/parameters = list("start", byond_port, node_port, num2text(pid, 8))
+	if(!world.TgsAvailable())
+		var/msg = "Voicechat can't be started without TGS. Start it by hand from the game directory: tools/tgs_scripts/Voicechat.sh . [parameters.Join(" ")]"
+		log_world(msg)
+		message_admins(msg)
 		return FALSE
-	else
-		return TRUE
+
+	world.TgsTriggerEvent(VOICECHAT_TGS_EVENT, parameters)
+	return TRUE
 
 
 /datum/controller/subsystem/voicechat/Shutdown()
@@ -83,33 +88,17 @@ SUBSYSTEM_DEF(voicechat)
 
 
 /datum/controller/subsystem/voicechat/proc/stop_node()
-	send_json(alist(cmd= "stop_node"))
-	spawn(3 SECONDS) ensure_node_stopped()
-
-/datum/controller/subsystem/voicechat/proc/ensure_node_stopped()
-	var/pid = file2text("node.pid")
-	if(!pid)
-		return TRUE
-
-	message_admins("node failed to shutdown when asked, trying forcefully...")
-
-	var/cmd = "kill [pid]"
-	if(world.system_type == MS_WINDOWS)
-		cmd = "taskkill /F /PID [pid]"
-	var/exit_code = shell(cmd)
-
-	if(exit_code != 0)
-		message_admins("killing node failed {exit_code: [exit_code || "null"], cmd: [cmd || "null"]}")
-	else
-		message_admins("node shutdown forcefully")
-		fdel("node.pid")
+	if(world.TgsAvailable())
+		world.TgsTriggerEvent(VOICECHAT_TGS_EVENT, list("stop"))
 
 
 /datum/controller/subsystem/voicechat/fire()
 	send_locations()
 
 /datum/controller/subsystem/voicechat/proc/on_node_start()
-	return
+	// node lost its sessions if it was restarted after a crash, so these can't be connected anymore
+	for(var/userCode in userCode_client_map)
+		disconnect(userCode)
 
 /datum/controller/subsystem/voicechat/proc/add_rooms(list/rooms, proximity_mode = TRUE)
 	if(!islist(rooms))
@@ -205,4 +194,4 @@ SUBSYSTEM_DEF(voicechat)
 	for(var/userCode in vc_clients)
 		move_userCode_to_room(userCode, ROOM_GLOBAL_LOBBY)
 
-#undef NODE_SERVER_PATH
+#undef VOICECHAT_TGS_EVENT

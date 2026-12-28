@@ -1,7 +1,7 @@
 const { sendJSON } = require('./ByondCommunication');
 const { sessionIdToUserCode, userCodeToSocketId, socketIdToUserCode } = require('../state');
 const { handleLocationPacket } = require('../proximity');
-function handleRequest(data, byondPort, io, shutdown_function) {
+function handleRequest(data, byondPort, io) {
     try {
         const { cmd } = data;
         if (!cmd || typeof cmd !== 'string') {
@@ -22,7 +22,6 @@ function handleRequest(data, byondPort, io, shutdown_function) {
                     console.log(`Registered sessionId: ${data['sessionId']} with userCode: ${data['userCode']}`);
                 }
             },
-            stop_node: () => shutdown_function(),
 
             deafen: (data) => {
                 if (!data['userCode']) {
