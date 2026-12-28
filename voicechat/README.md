@@ -25,10 +25,10 @@ Byond does not start node itself. **SSvoicechat** triggers the TGS custom event 
 
 On TGS, [PreCompile.sh](../tools/tgs_scripts/PreCompile.sh) builds the library and installs the node dependencies on every deployment, so you only need the packages from step 1. To do it by hand, run these **from the project root**:
 
-1. install **g++-multilib**, **make** and **npm**
+1. install **g++-multilib**, **make**, **npm** and **util-linux**
 
     ```bash
-    sudo apt install g++-multilib make npm
+    sudo apt install g++-multilib make npm util-linux
     ```
 
 2. build the **byondsocket.so** library, with the path to your byond install

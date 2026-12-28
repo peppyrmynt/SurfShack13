@@ -1,6 +1,5 @@
 #!/bin/bash
 
-#find out what we have (+e is important for this)
 set +e
 has_git="$(command -v git)"
 has_curl="$(command -v curl)"
@@ -8,28 +7,31 @@ has_cargo="$(command -v ~/.cargo/bin/cargo)"
 has_sudo="$(command -v sudo)"
 has_ytdlp="$(command -v yt-dlp)"
 has_pip3="$(command -v pip3)"
+has_setsid="$(command -v setsid)"
+has_flock="$(command -v flock)"
 set -e
 set -x
 
 # apt packages, libssl needed by rust-g but not included in TGS barebones install
-if ! ( [ -x "$has_git" ] && [ -x "$has_curl" ] && [ -x "$has_pip3" ] && [ -f "/usr/lib/i386-linux-gnu/libssl.so" ] ); then
+# setsid and flock (util-linux) are needed by Voicechat.sh
+if ! ( [ -x "$has_git" ] && [ -x "$has_curl" ] && [ -x "$has_pip3" ] && [ -x "$has_setsid" ] && [ -x "$has_flock" ] && [ -f "/usr/lib/i386-linux-gnu/libssl.so" ] ); then
 	echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
 	echo "!!! HEY YOU THERE, READING THE TGS LOGS READ THIS!!!"
 	echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
 	echo "We are about to try installing native dependencies, we will use 'sudo' if possible for this, but it may fail because the tgstation-server user doesn't have passwordless sudo."
 	echo "WE DO NOT RECOMMEND GRANTING PASSWORDLESS SUDO!!! Instead, install all the dependencies yourself with the following command:"
 	echo "............................................................................................................................................"
-	echo "sudo apt-get install -y lib32z1 git pkg-config libssl-dev:i386 libssl-dev zlib1g-dev:i386 curl:i386 libclang-dev g++-multilib python3 python3-pip npm make"
+	echo "sudo apt-get install -y lib32z1 git pkg-config libssl-dev:i386 libssl-dev zlib1g-dev:i386 curl:i386 libclang-dev g++-multilib python3 python3-pip npm make util-linux"
 	echo "............................................................................................................................................"
 	echo "Attempting to install apt dependencies..."
 	if ! [ -x "$has_sudo" ]; then
 		dpkg --add-architecture i386
 		apt-get update
-		apt-get install -y lib32z1 git pkg-config libssl-dev:i386 libssl-dev zlib1g-dev:i386 curl:i386 libclang-dev g++-multilib python3 python3-pip npm make
+		apt-get install -y lib32z1 git pkg-config libssl-dev:i386 libssl-dev zlib1g-dev:i386 curl:i386 libclang-dev g++-multilib python3 python3-pip npm make util-linux
 	else
 		sudo dpkg --add-architecture i386
 		sudo apt-get update
-		sudo apt-get install -y lib32z1 git pkg-config libssl-dev:i386 libssl-dev zlib1g-dev:i386 curl:i386 libclang-dev g++-multilib python3 python3-pip npm make
+		sudo apt-get install -y lib32z1 git pkg-config libssl-dev:i386 libssl-dev zlib1g-dev:i386 curl:i386 libclang-dev g++-multilib python3 python3-pip npm make util-linux
 	fi
 fi
 
