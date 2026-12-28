@@ -54,7 +54,7 @@ supervise() {
 	local failures=0 started code
 	cd "$game_dir" || exit 1
 	while kill -0 "$dd_pid" 2>/dev/null; do
-		log "starting node"
+		log "starting node for DreamDaemon $dd_pid"
 		started=$SECONDS
 		node voicechat/node/server/main.js --node-port="$node_port" --byond-port="$byond_port" --byond-pid="$dd_pid"
 		code=$?
@@ -74,7 +74,6 @@ supervise() {
 		log "node exited with code $code, restarting"
 		sleep 2
 	done
-	# (pid file cleanup unchanged)
 }
 
 [ -d "$game_dir" ] || die "game directory '$game_dir' does not exist"

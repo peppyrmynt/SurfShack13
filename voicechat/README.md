@@ -19,6 +19,10 @@ Byond does not start node itself. **SSvoicechat** triggers the TGS custom event 
     tools/tgs_scripts/Voicechat.sh . start <byond port> <node port> <DreamDaemon pid>
     ```
 
+## testing
+
+When node starts it tells the game, and the game answers with a ping. If `voicechat.log` contains `byond connected`, messages get through both ways. The **TGS Test Suite** workflow launches the game on a real TGS and checks for that line, then kills node and checks that it comes back. See [test_voicechat_tgs.sh](../tools/ci/test_voicechat_tgs.sh). It does not test browsers or audio.
+
 ## building
 
 ### linux

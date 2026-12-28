@@ -99,6 +99,7 @@ SUBSYSTEM_DEF(voicechat)
 	// node lost its sessions if it was restarted after a crash, so these can't be connected anymore
 	for(var/userCode in userCode_client_map)
 		disconnect(userCode)
+	send_json(alist(cmd = "ping", message = "byond connected", time = world.timeofday))
 
 /datum/controller/subsystem/voicechat/proc/add_rooms(list/rooms, proximity_mode = TRUE)
 	if(!islist(rooms))
@@ -167,6 +168,11 @@ SUBSYSTEM_DEF(voicechat)
 		if(!room || !C)
 			continue
 		if(room == ROOM_NONE)
+			// send them alone in a room, otherwise node never tells their browser to drop its peers
+			var/room_alone = "[userCode]_noprox"
+			packet[room_alone] = list()
+			packet[room_alone][userCode] = list(1, 1)
+			locs_sent++
 			continue
 		var/mob/M = C.mob
 		if(!M)

@@ -70,8 +70,8 @@
 	if(!userCode || (userCode in vc_clients))
 		return
 	var/client/C = userCode_client_map[userCode]
-	var/mob/M = C.mob
-	if(!C || !M)
+	var/mob/M = C?.mob
+	if(!M)
 		disconnect(userCode)
 		return
 	mob_client_map[M] = C
@@ -107,8 +107,8 @@
 
 /datum/controller/subsystem/voicechat/proc/on_mob_changed(mob/M)
 	var/client/C = mob_client_map[M]
-	var/mob/new_mob = C.mob
-	if(!C || !new_mob)
+	var/mob/new_mob = C?.mob
+	if(!new_mob)
 		return
 
 	mob_client_map.Remove(M)
@@ -204,13 +204,14 @@
 	clear_userCode(userCode)
 
 	var/client/C = userCode_client_map[userCode]
+	// C is null if they already left the game, the userCode still has to go
+	userCode_client_map.Remove(userCode)
+	userCode_room_map.Remove(userCode)
+	vc_clients -= userCode
 	if(C)
-		userCode_client_map.Remove(userCode)
 		client_userCode_map.Remove(C)
-		userCode_room_map.Remove(userCode)
-		vc_clients -= userCode
 
-	var/mob/M = C.mob
+	var/mob/M = C?.mob
 
 	if(M)
 		unregister_mob_signals(M)

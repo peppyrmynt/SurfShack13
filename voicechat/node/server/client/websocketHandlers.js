@@ -5,6 +5,14 @@ function createConnectionHandler(byondPort, io) {
     return function handleConnection(socket) {
         console.log('A user connected:', socket.id);
 
+        const on = (event, handler) => socket.on(event, (data) => {
+            try {
+                handler(data ?? {});
+            } catch (err) {
+                console.error(`Error handling ${event} from ${socket.id}:`, err);
+            }
+        });
+
         const authTimer = setTimeout(() => {
             if (!socketIdToUserCode.get(socket.id)) {
                 console.log(`Unauthenticated socket ${socket.id} timed out, disconnecting`);
@@ -12,7 +20,7 @@ function createConnectionHandler(byondPort, io) {
                 socket.disconnect()
             }
         }, 5000);
-        socket.on('join', (data) => {
+        on('join', (data) => {
             const sessionId = data.sessionId;
             const userCode = sessionIdToUserCode.get(sessionId);
             if (userCode) {
@@ -26,6 +34,7 @@ function createConnectionHandler(byondPort, io) {
                     socketIdToUserCode.set(socket.id, userCode);
                     sessionIdToUserCode.delete(sessionId);
                     socket.userCode = userCode;
+                    socket.sessionId = sessionId;
                     console.log(`Associated userCode ${userCode} with socket ${socket.id}`);
                     socket.emit('update', { type: 'status', data: 'Connected successfully' });
                     // sendJSON({ 'registered': userCode }, byondPort);
@@ -36,12 +45,12 @@ function createConnectionHandler(byondPort, io) {
                 socket.disconnect();
                 revokeCredential(sessionId);
             }
-        });    
-        socket.on('mic_access_granted', () => {
+        });
+        on('mic_access_granted', () => {
             const userCode = socketIdToUserCode.get(socket.id);
             if(userCode) sendJSON({ 'confirmed': userCode }, byondPort);
-        })    
-        socket.on('disconnect_page', () => {
+        })
+        on('disconnect_page', () => {
             const userCode = socketIdToUserCode.get(socket.id);
             if (userCode) {
                 sendJSON({disconnect: userCode}, byondPort);
@@ -52,10 +61,10 @@ function createConnectionHandler(byondPort, io) {
             socket.emit('update', { type: 'status', data: 'Disconnecting...'});
             socket.disconnect();
             console.log('User disconnected:', socket.id);
-            revokeCredential(sessionId);
+            if (socket.sessionId) revokeCredential(socket.sessionId);
         });
 
-        socket.on('offer', (data) => {
+        on('offer', (data) => {
             const { to, offer } = data;
             const targetSocketId = userCodeToSocketId.get(to);
             const socket_sending = io.sockets.sockets.get(targetSocketId)
@@ -64,7 +73,7 @@ function createConnectionHandler(byondPort, io) {
             }
         });
 
-        socket.on('answer', (data) => {
+        on('answer', (data) => {
             const { to, answer } = data;
             const targetSocketId = userCodeToSocketId.get(to);
             const socket_sending = io.sockets.sockets.get(targetSocketId)
@@ -73,7 +82,7 @@ function createConnectionHandler(byondPort, io) {
             }
         });
 
-        socket.on('ice-candidate', (data) => {
+        on('ice-candidate', (data) => {
             const { to, candidate } = data;
             const targetSocketId = userCodeToSocketId.get(to);
             const socket_sending = io.sockets.sockets.get(targetSocketId)
@@ -81,12 +90,12 @@ function createConnectionHandler(byondPort, io) {
                 socket_sending.emit('ice-candidate', { from: socket.userCode, candidate });
             }
         });
-        socket.on('ice_failed', (event) => {
+        on('ice_failed', (event) => {
             const userCode = socketIdToUserCode.get(socket.id);
             console.log(event)
             if(userCode) sendJSON({ 'ice_failed': userCode}, byondPort);
         }),
-        socket.on('voice_activity', (data) => {
+        on('voice_activity', (data) => {
             const userCode = socketIdToUserCode.get(socket.id); //ack
             sendJSON({voice_activity: userCode, active: data['active']}, byondPort)
         });
