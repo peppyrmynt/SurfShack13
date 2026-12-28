@@ -39,17 +39,17 @@ if [ ! -d "dreamluau" ]; then
 	echo "Cloning dreamluau..."
 	git clone https://github.com/tgstation/dreamluau
 	cd dreamluau
-	~/.cargo/bin/rustup target add i686-unknown-linux-gnu
 else
 	echo "Fetching dreamlaua..."
 	cd dreamluau
 	git fetch
-	~/.cargo/bin/rustup target add i686-unknown-linux-gnu
 fi
 
 echo "Deploying Dreamlaua..."
 git checkout "$DREAMLUAU_VERSION"
-env PKG_CONFIG_ALLOW_CROSS=1 ~/.cargo/bin/cargo build --ignore-rust-version --release --target=i686-unknown-linux-gnu
+# only dreamluau needs the older compiler, rust-g keeps using the default one
+~/.cargo/bin/rustup toolchain install "$DREAMLUAU_RUST_VERSION" --profile minimal --target i686-unknown-linux-gnu
+env PKG_CONFIG_ALLOW_CROSS=1 ~/.cargo/bin/cargo "+$DREAMLUAU_RUST_VERSION" build --locked --release --target=i686-unknown-linux-gnu
 mv target/i686-unknown-linux-gnu/release/libdreamluau.so "$1/libdreamluau.so"
 cd ..
 
