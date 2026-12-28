@@ -64,6 +64,7 @@ type Hunt = {
   name: string;
   stages: number;
   armor: number;
+  counter_heal?: number;
   health: number;
 };
 
@@ -74,6 +75,12 @@ type Data = {
   balance_cap: number;
   per_click: number;
   critical_chance: number;
+  critical_id?: number;
+  critical_points?: number;
+  boxing_bonus: BooleanLike;
+  anomaly_seconds?: number;
+  anomaly_reward?: number;
+  hunt_bonus: number;
   gaming_level: string;
   gaming_bonus: number;
   pwr_game_bonus: number;
@@ -127,6 +134,85 @@ type Tab = (typeof tabs)[number];
 
 const format = (value: number) => value.toLocaleString();
 
+// Appearance follows the saved prestige rank. A pilot can pick an earlier
+// unlock for this window without adding cosmetic settings to their SQL row.
+const bagStyles = [
+  { rank: 0, id: 'standard', label: 'Standard' },
+  { rank: 1, id: 'bronze', label: 'Bronze' },
+  { rank: 5, id: 'silver', label: 'Silver' },
+  { rank: 10, id: 'gold', label: 'Gold' },
+  { rank: 30, id: 'plasma', label: 'Plasma' },
+  { rank: 40, id: 'bluespace', label: 'Bluespace' },
+  { rank: 50, id: 'supermatter', label: 'Super Matter' },
+  { rank: 100, id: 'rainbow', label: 'Rainbow' },
+];
+const panels = [
+  { rank: 0, id: 'default', label: 'PDA' },
+  { rank: 20, id: 'syndicate', label: 'Syndicate' },
+  { rank: 75, id: 'centcom', label: 'CentCom' },
+];
+
+function unlockedStyle(styles: typeof bagStyles, rank: number, choice: string) {
+  const unlocked = styles.filter((entry) => entry.rank <= rank);
+  return (
+    unlocked.find((entry) => entry.id === choice) ||
+    unlocked[unlocked.length - 1]
+  );
+}
+
+function Appearance(props: {
+  bag: string;
+  panel: string;
+  setBag: (choice: string) => void;
+  setPanel: (choice: string) => void;
+}) {
+  const { data, act } = useBackend<Data>();
+  const rank = data.prestige_rank;
+  return (
+    <Section title="Prestige cosmetics">
+      {[
+        {
+          name: 'Punching bag',
+          choices: bagStyles,
+          selected: props.bag,
+          select: props.setBag,
+        },
+        {
+          name: 'Interface',
+          choices: panels,
+          selected: props.panel,
+          select: props.setPanel,
+        },
+      ].map((group) => (
+        <Box key={group.name} mb={1}>
+          <Box mb={0.5} bold>
+            {group.name}
+          </Box>
+          {group.choices.map((choice) => (
+            <Button
+              key={choice.id}
+              disabled={choice.rank > rank}
+              selected={group.selected === choice.id}
+              icon={choice.rank > rank ? 'lock' : undefined}
+              onClick={() => {
+                group.select(choice.id);
+                act('button_sound');
+              }}
+            >
+              {choice.label}
+              {choice.rank > rank && ' · ' + choice.rank}
+            </Button>
+          ))}
+        </Box>
+      ))}
+      <Box color="label" fontSize="11px">
+        Unlocks are permanent. This window starts with your highest unlocks.
+        {rank < 100 && ' Rank 100 also earns the title Chappy’s Nemesis.'}
+      </Box>
+    </Section>
+  );
+}
+
 const formatCores = (value: number) =>
   format(value) + ' Super Matter Core' + (value === 1 ? '' : 's');
 
@@ -175,6 +261,11 @@ const stationSprites: Record<string, { icon: string; state: string }> = {
   cargo_embargo: { icon: 'icons/obj/storage/crates.dmi', state: 'crate' },
   limited_taps: { icon: 'icons/obj/weapons/grenade.dmi', state: 'emp' },
   syndicate_test: { icon: 'icons/mob/rideables/mecha.dmi', state: 'mauler' },
+  revenge: { icon: 'icons/obj/fluff/gym_equipment.dmi', state: 'punchingbag' },
+  anomaly: {
+    icon: 'icons/obj/weapons/guns/projectiles.dmi',
+    state: 'bluespace',
+  },
   goliath: {
     icon: 'icons/mob/simple/lavaland/lavaland_monsters_wide.dmi',
     state: 'goliath',
@@ -249,6 +340,15 @@ function HuntStatus(props: { target: Hunt }) {
             </Button>
           </Stack.Item>
         </Stack>
+        {!!target.counter_heal && (
+          <Box color={hunt_armor ? 'average' : 'bad'} bold>
+            {hunt_armor
+              ? 'Break the armour, then stop punching!'
+              : 'Hands off! Each punch heals Chappy by ' +
+                format(target.counter_heal) +
+                ' HP.'}
+          </Box>
+        )}
         {hunt_armor > 0 ? (
           <ProgressBar value={hunt_armor / target.armor} color="average">
             Break armour · {hunt_armor} manual hits left
@@ -283,25 +383,28 @@ function HuntBoard() {
     balance_cap,
   } = data;
   const target = hunts[hunt_wins];
+  const revenge = !!target?.counter_heal;
   const requiredHits = target ? target.stages * target.armor : 0;
   const minimumRate = target
     ? Math.ceil((target.stages * target.health) / hunt_duration)
     : 0;
   return (
     <Section
-      title="Lavaland hunting simulator"
+      title={revenge ? "Chappy's Revenge" : 'Lavaland hunts'}
       buttons={
-        !challenge_id && <Box color="good">+{hunt_wins}/click this shift</Box>
+        !challenge_id && (
+          <Box color="good">+{data.hunt_bonus}/click this shift</Box>
+        )
       }
     >
       <Box color="label" mb={1}>
-        Break each armour plate by punching Chappy, then let your mechs attack.
-        Beat the timer for +1 per manual punch in normal training this shift.
-        Medals are permanent.
+        {revenge
+          ? 'Chappy fights back! After breaking each plate, let your mechs attack. Extra punches heal Chappy. Win a permanent medal.'
+          : 'Break armour manually, then let your mechs attack. Each Lavaland win gives +1 per click this shift and a permanent medal.'}
       </Box>
       {!target ? (
         <NoticeBox success>
-          All {hunts.length} hunts cleared this shift.
+          All Lavaland bosses and Chappy defeated this shift.
         </NoticeBox>
       ) : challenge_id ? (
         <NoticeBox>Return to normal training to hunt.</NoticeBox>
@@ -341,40 +444,42 @@ function HuntBoard() {
           </>
         )
       )}
-      {hunts.map((hunt, index) => (
-        <Stack key={hunt.id} align="center" mt={1}>
-          <Stack.Item width="56px" textAlign="center">
-            <StationSprite id={hunt.id} size={52} />
-          </Stack.Item>
-          <Stack.Item grow>
-            <Box bold color={index === hunt_wins ? 'average' : undefined}>
-              {hunt.name}
-            </Box>
-            <Box color="label">
-              {hunt.stages} {hunt.stages === 1 ? 'stage' : 'stages'} ·{' '}
-              {hunt.armor} hits + {format(hunt.health)} HP each
-            </Box>
-          </Stack.Item>
-          <Stack.Item>
-            <Icon
-              name={
-                index < hunt_wins
-                  ? 'trophy'
-                  : index === hunt_wins
-                    ? 'crosshairs'
-                    : 'lock'
-              }
-              color={
-                index < hunt_wins
-                  ? 'good'
-                  : index === hunt_wins
-                    ? 'average'
-                    : 'label'
-              }
-            />
-          </Stack.Item>
-        </Stack>
-      ))}
+      {hunts.map((hunt, index) =>
+        hunt.counter_heal && index > hunt_wins ? null : (
+          <Stack key={hunt.id} align="center" mt={1}>
+            <Stack.Item width="56px" textAlign="center">
+              <StationSprite id={hunt.id} size={52} />
+            </Stack.Item>
+            <Stack.Item grow>
+              <Box bold color={index === hunt_wins ? 'average' : undefined}>
+                {hunt.name}
+              </Box>
+              <Box color="label">
+                {hunt.stages} {hunt.stages === 1 ? 'stage' : 'stages'} ·{' '}
+                {hunt.armor} hits + {format(hunt.health)} HP each
+              </Box>
+            </Stack.Item>
+            <Stack.Item>
+              <Icon
+                name={
+                  index < hunt_wins
+                    ? 'trophy'
+                    : index === hunt_wins
+                      ? 'crosshairs'
+                      : 'lock'
+                }
+                color={
+                  index < hunt_wins
+                    ? 'good'
+                    : index === hunt_wins
+                      ? 'average'
+                      : 'label'
+                }
+              />
+            </Stack.Item>
+          </Stack>
+        ),
+      )}
     </Section>
   );
 }
@@ -490,6 +595,34 @@ function Overclock() {
   );
 }
 
+// Estimate the next single purchase using the location-adjusted rate,
+// including only the seconds remaining on the current overclock.
+function timeToBuy(cost: number, data: Data) {
+  const remaining = cost - data.balance;
+  if (remaining <= 0) {
+    return null;
+  }
+  if (cost > data.balance_cap) {
+    return 'Above wallet cap';
+  }
+  const { per_second, base_per_second, overclock_active_seconds } = data;
+  if (per_second <= 0 || base_per_second <= 0) {
+    return 'Need ' + format(remaining) + ' more';
+  }
+  const boosted = Math.min(remaining / per_second, overclock_active_seconds);
+  const seconds = Math.ceil(
+    boosted + Math.max(0, remaining - boosted * per_second) / base_per_second,
+  );
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const duration = hours
+    ? hours + 'h ' + minutes + 'm'
+    : minutes
+      ? minutes + 'm ' + (seconds % 60) + 's'
+      : seconds + 's';
+  return 'Next level in ~' + duration;
+}
+
 function Requisitions(props: {
   quantity: Quantity;
   setQuantity: (quantity: Quantity) => void;
@@ -529,6 +662,8 @@ function Requisitions(props: {
       <Stack vertical>
         {upgrades.map((upgrade) => {
           const maxed = upgrade.level >= upgrade.max_level;
+          const eta =
+            !maxed && !!upgrade.allowed && timeToBuy(upgrade.cost, data);
           const quote =
             quantity === '1'
               ? upgrade.one
@@ -562,6 +697,11 @@ function Requisitions(props: {
                       </Box>
                     )}
                   </Box>
+                  {eta && (
+                    <Box color="average" fontSize="11px">
+                      {eta}
+                    </Box>
+                  )}
                 </Stack.Item>
                 <Stack.Item>
                   <Button
@@ -712,10 +852,30 @@ function PrestigePanel(props: { earned: number }) {
   );
 }
 
-export function NtosChappyPuncher() {
+function TrainingControls(props: {
+  bag: string;
+  revenge: boolean;
+  target?: Hunt;
+}) {
   const { act, data } = useBackend<Data>();
-  const [tab, setTab] = useState<Tab>('Robotics');
-  const [quantity, setQuantity] = useState<Quantity>('1');
+  const {
+    balance,
+    balance_cap,
+    per_click,
+    critical_chance,
+    gaming_level,
+    gaming_bonus,
+    pwr_game_bonus,
+    saving,
+    account_doubloons,
+    per_second,
+    production_multiplier,
+    can_punch,
+    manual_clicks_remaining,
+    manual_click_limit,
+    cores,
+    upgrades,
+  } = data;
   const [punchFrame, setPunchFrame] = useState(0);
   const punchTimer = useRef<ReturnType<typeof setInterval> | undefined>(
     undefined,
@@ -741,28 +901,159 @@ export function NtosChappyPuncher() {
       }
     }, 100);
   };
+  const activeMech = [...upgrades]
+    .reverse()
+    .find((upgrade) => upgrade.level > 0);
+  return (
+    <>
+      <Stack align="center">
+        <Stack.Item>
+          <Stack vertical align="center">
+            <Stack.Item>
+              <Stack align="center">
+                <Stack.Item>
+                  <EquipmentSprite id={activeMech?.id || 'gloves'} size={52} />
+                </Stack.Item>
+                <Stack.Item>
+                  <Icon name="arrow-right" color="label" />
+                </Stack.Item>
+                <Stack.Item>
+                  <div className={'Chappy__bag Chappy__bag--' + props.bag}>
+                    <DmIcon
+                      icon="icons/obj/fluff/gym_equipment.dmi"
+                      icon_state={
+                        punchFrame ? 'punchingbag-punch' : 'punchingbag'
+                      }
+                      frame={punchFrame || 1}
+                      width="52px"
+                      height="52px"
+                      fallback={
+                        <Icon name="bullseye" color="average" size={2} />
+                      }
+                    />
+                  </div>
+                </Stack.Item>
+              </Stack>
+            </Stack.Item>
+            <Stack.Item>
+              <Box color="label" fontSize="11px" textAlign="center">
+                {activeMech?.name || 'Training manipulator'}
+              </Box>
+              <Box color="average" fontSize="11px" textAlign="center">
+                {props.revenge ? 'HOSTILE: Chappy' : 'Target: Chappy'}
+              </Box>
+            </Stack.Item>
+          </Stack>
+        </Stack.Item>
+        <Stack.Item grow>
+          <Box fontSize="26px" bold position="relative">
+            {format(balance)}
+            {!!data.critical_id && !!data.critical_points && (
+              <span key={data.critical_id} className="Chappy__critical">
+                CRITICAL! +{format(data.critical_points)}
+              </span>
+            )}
+          </Box>
+          <Box color="label">Punches · {format(per_second)}/sec</Box>
+          {production_multiplier === 0 && (
+            <Box color="bad">Automation paused inside storage.</Box>
+          )}
+          {production_multiplier === 0.5 && (
+            <Box color="average">
+              Away from station and Lavaland: 50% automation.
+            </Box>
+          )}
+          <Stack align="center">
+            <Stack.Item>
+              <SuperMatterSprite />
+            </Stack.Item>
+            <Stack.Item grow>
+              <Box color="average">{formatCores(cores)}</Box>
+            </Stack.Item>
+          </Stack>
+          <Box color="good">
+            Account Doubloons:{' '}
+            {typeof account_doubloons !== 'number'
+              ? 'Unavailable'
+              : format(account_doubloons)}
+          </Box>
+          <Box color="label">
+            Gaming: {gaming_level} · +{gaming_bonus}/click
+          </Box>
+          {pwr_game_bonus > 0 && <Box color="good">Pwr Game: +1/click</Box>}
+          {!!data.boxing_bonus && (
+            <Box color="good">Boxing gloves: +1/click</Box>
+          )}
+          {!data.challenge_id && data.hunt_bonus > 0 && (
+            <Box color="good">Hunt bonus: +{data.hunt_bonus}/click</Box>
+          )}
+        </Stack.Item>
+      </Stack>
+      {props.target && <HuntStatus target={props.target} />}
+      <Button
+        fluid
+        mt={2}
+        fontSize="18px"
+        icon="hand-fist"
+        disabled={!!saving || !can_punch || balance >= balance_cap}
+        onClick={punch}
+      >
+        {can_punch
+          ? 'Punch Chappy (+' + format(per_click) + ')'
+          : manual_clicks_remaining === 0
+            ? 'Manual punch limit reached'
+            : 'Manual controls disabled'}
+      </Button>
+      {!!can_punch && (
+        <Box color="average" fontSize="11px" mt={1}>
+          {critical_chance}% chance for double points
+          {critical_chance > 5 && ' · Gamer +2%'}
+        </Box>
+      )}
+      <Box color="label" mt={1}>
+        Manual punches this shift:{' '}
+        {format(manual_click_limit - manual_clicks_remaining)}/
+        {format(manual_click_limit)} · Max 10/sec
+      </Box>
+      {!!data.anomaly_seconds && (
+        <Button
+          fluid
+          mt={1}
+          color="blue"
+          disabled={!!saving || !data.anomaly_reward}
+          onClick={() => act('claim_anomaly')}
+        >
+          <StationSprite id="anomaly" size={20} /> Bluespace anomaly ·{' '}
+          {data.anomaly_reward
+            ? '+' + format(data.anomaly_reward)
+            : 'Automation paused'}{' '}
+          · {data.anomaly_seconds}s
+        </Button>
+      )}
+      {manual_clicks_remaining === 0 && (
+        <NoticeBox>Manual punches reset next shift.</NoticeBox>
+      )}
+    </>
+  );
+}
+
+export function NtosChappyPuncher() {
+  const { act, data } = useBackend<Data>();
+  const [tab, setTab] = useState<Tab>('Robotics');
+  const [quantity, setQuantity] = useState<Quantity>('1');
+  const [bagChoice, setBagChoice] = useState('');
+  const [panelChoice, setPanelChoice] = useState('');
   const {
     available,
     message,
     balance,
     balance_cap,
-    per_click,
-    critical_chance,
-    gaming_level,
-    gaming_bonus,
-    pwr_game_bonus,
     saving,
-    account_doubloons,
     pending_doubloons,
-    per_second,
     base_per_second,
     hunts,
     hunt_wins,
     hunt_seconds,
-    production_multiplier,
-    can_punch,
-    manual_clicks_remaining,
-    manual_click_limit,
     run_earned: run_earned_remainder,
     run_earned_millions,
     run_clicks,
@@ -772,9 +1063,7 @@ export function NtosChappyPuncher() {
     prestige_rank,
     max_rank,
     prestige_target,
-    cores,
     challenge_id,
-    upgrades,
     challenges,
     achievements,
   } = data;
@@ -796,121 +1085,28 @@ export function NtosChappyPuncher() {
       ? Math.ceil(punchesRemaining / base_per_second / 60)
       : 0;
   const challenge = challenges.find((entry) => entry.id === challenge_id);
-  const currentHunt = hunt_seconds > 0 && hunts[hunt_wins];
-  const activeMech = [...upgrades]
-    .reverse()
-    .find((upgrade) => upgrade.level > 0);
+  const currentHunt = hunt_seconds > 0 ? hunts[hunt_wins] : undefined;
+  const revenge = !!currentHunt?.counter_heal;
+  const bag = unlockedStyle(bagStyles, prestige_rank, bagChoice);
+  const panel = unlockedStyle(panels, prestige_rank, panelChoice);
   return (
     <NtosWindow width={440} height={650}>
-      <NtosWindow.Content scrollable>
+      <NtosWindow.Content
+        scrollable
+        className={'Chappy Chappy--' + (revenge ? 'revenge' : panel.id)}
+      >
         <Section
           title="Slappy Chappy Autoclicker TM"
           buttons={<Box color="label">Rank {prestige_rank}</Box>}
         >
-          <Stack align="center">
-            <Stack.Item>
-              <Stack vertical align="center">
-                <Stack.Item>
-                  <Stack align="center">
-                    <Stack.Item>
-                      <EquipmentSprite
-                        id={activeMech?.id || 'gloves'}
-                        size={52}
-                      />
-                    </Stack.Item>
-                    <Stack.Item>
-                      <Icon name="arrow-right" color="label" />
-                    </Stack.Item>
-                    <Stack.Item>
-                      <DmIcon
-                        icon="icons/obj/fluff/gym_equipment.dmi"
-                        icon_state={
-                          punchFrame ? 'punchingbag-punch' : 'punchingbag'
-                        }
-                        frame={punchFrame || 1}
-                        width="52px"
-                        height="52px"
-                        fallback={
-                          <Icon name="bullseye" color="average" size={2} />
-                        }
-                      />
-                    </Stack.Item>
-                  </Stack>
-                </Stack.Item>
-                <Stack.Item>
-                  <Box color="label" fontSize="11px" textAlign="center">
-                    {activeMech?.name || 'Training manipulator'}
-                  </Box>
-                  <Box color="average" fontSize="11px" textAlign="center">
-                    Target: Chappy
-                  </Box>
-                </Stack.Item>
-              </Stack>
-            </Stack.Item>
-            <Stack.Item grow>
-              <Box fontSize="26px" bold>
-                {format(balance)}
-              </Box>
-              <Box color="label">Punches · {format(per_second)}/sec</Box>
-              {production_multiplier === 0 && (
-                <Box color="bad">Automation paused inside storage.</Box>
-              )}
-              {production_multiplier === 0.5 && (
-                <Box color="average">
-                  Away from station and Lavaland: 50% automation.
-                </Box>
-              )}
-              <Stack align="center">
-                <Stack.Item>
-                  <SuperMatterSprite />
-                </Stack.Item>
-                <Stack.Item grow>
-                  <Box color="average">{formatCores(cores)}</Box>
-                </Stack.Item>
-              </Stack>
-              <Box color="good">
-                Account Doubloons:{' '}
-                {typeof account_doubloons !== 'number'
-                  ? 'Unavailable'
-                  : format(account_doubloons)}
-              </Box>
-              <Box color="label">
-                Gaming: {gaming_level} · +{gaming_bonus}/click
-              </Box>
-              {pwr_game_bonus > 0 && <Box color="good">Pwr Game: +1/click</Box>}
-              {!challenge && hunt_wins > 0 && (
-                <Box color="good">Hunt bonus: +{hunt_wins}/click</Box>
-              )}
-            </Stack.Item>
-          </Stack>
-          {!!currentHunt && <HuntStatus target={currentHunt} />}
-          <Button
-            fluid
-            mt={2}
-            fontSize="18px"
-            icon="hand-fist"
-            disabled={!!saving || !can_punch || balance >= balance_cap}
-            onClick={punch}
-          >
-            {can_punch
-              ? 'Punch Chappy (+' + format(per_click) + ')'
-              : manual_clicks_remaining === 0
-                ? 'Manual punch limit reached'
-                : 'Manual controls disabled'}
-          </Button>
-          {!!can_punch && (
-            <Box color="average" fontSize="11px" mt={1}>
-              Critical punches: {critical_chance}% chance for double points.
-            </Box>
+          {prestige_rank >= 100 && (
+            <Box className="Chappy__title">Chappy’s Nemesis</Box>
           )}
-          <Box color="label" mt={1}>
-            Manual punches this shift:{' '}
-            {format(manual_click_limit - manual_clicks_remaining)}/
-            {format(manual_click_limit)} · Max 10/sec
-          </Box>
-          {manual_clicks_remaining === 0 && (
-            <NoticeBox>Manual punches reset next shift.</NoticeBox>
-          )}
+          <TrainingControls
+            bag={bag.id}
+            revenge={revenge}
+            target={currentHunt}
+          />
           {!challenge &&
             (tab === 'Robotics' || tab === 'Hunts' || !!currentHunt) && (
               <Overclock />
@@ -985,7 +1181,17 @@ export function NtosChappyPuncher() {
         {tab === 'Robotics' && (
           <Requisitions quantity={quantity} setQuantity={setQuantity} />
         )}
-        {tab === 'Prestige' && <PrestigePanel earned={run_earned} />}
+        {tab === 'Prestige' && (
+          <>
+            <PrestigePanel earned={run_earned} />
+            <Appearance
+              bag={bag.id}
+              panel={panel.id}
+              setBag={setBagChoice}
+              setPanel={setPanelChoice}
+            />
+          </>
+        )}
         {tab === 'Drills' && (
           <Section title="CentCom certification drills">
             {!!currentHunt && (

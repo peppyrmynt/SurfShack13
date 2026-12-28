@@ -1,0 +1,129 @@
+// Keep colours inside the simulator. The PDA header and system theme are unchanged.
+.Chappy {
+  &--syndicate {
+    --chappy-panel: #361821;
+    --chappy-accent: #e05b61;
+    --color-primary: #83303c;
+  }
+
+  &--centcom {
+    --chappy-panel: #102d2a;
+    --chappy-accent: #74daad;
+    --color-primary: #246557;
+  }
+
+  &--revenge {
+    --chappy-panel: #490e13;
+    --chappy-accent: #ff705f;
+    --color-primary: #a62926;
+
+    .Chappy__bag {
+      filter: drop-shadow(0 0 6px #ff3422);
+    }
+  }
+
+  &--syndicate,
+  &--centcom,
+  &--revenge {
+    background: var(--chappy-panel);
+
+    .Section {
+      background: linear-gradient(#0003, #0005), var(--chappy-panel);
+      color: #fff;
+      border-left: 2px solid var(--chappy-accent);
+    }
+
+    .Section__title {
+      border-color: var(--chappy-accent);
+    }
+  }
+
+  &__bag {
+    line-height: 0;
+
+    &--bronze {
+      filter: grayscale(1) sepia(1) saturate(3) brightness(1.1);
+    }
+
+    &--silver {
+      filter: grayscale(1) brightness(1.7);
+    }
+
+    &--gold {
+      filter: grayscale(1) sepia(1) saturate(5) brightness(1.85);
+    }
+
+    &--plasma {
+      filter: grayscale(1) sepia(1) saturate(6) hue-rotate(235deg)
+        brightness(1.6);
+    }
+
+    &--bluespace {
+      filter: grayscale(1) sepia(1) saturate(5) hue-rotate(155deg)
+        brightness(1.7);
+    }
+
+    &--supermatter {
+      filter: grayscale(1) sepia(1) saturate(6) brightness(2.5)
+        drop-shadow(0 0 4px #ffcd00);
+    }
+
+    &--rainbow {
+      animation: chappy-rainbow 4s linear infinite;
+    }
+  }
+
+  &__title {
+    color: #ffd85b;
+    text-align: center;
+    font-weight: bold;
+  }
+
+  &__critical {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    pointer-events: none;
+    padding: 2px 5px;
+    border-radius: 3px;
+    background: #251705;
+    color: #ffda52;
+    font-size: 14px;
+    white-space: nowrap;
+    animation: chappy-critical 0.95s ease-out forwards;
+  }
+}
+
+@keyframes chappy-critical {
+  0% {
+    transform: translateY(0);
+  }
+  65% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-24px);
+    opacity: 0;
+  }
+}
+
+@keyframes chappy-rainbow {
+  from {
+    filter: saturate(2) hue-rotate(0deg);
+  }
+  to {
+    filter: saturate(2) hue-rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .Chappy__bag--rainbow {
+    animation: none;
+    filter: drop-shadow(-2px 0 #ff615d) drop-shadow(2px 0 #64ffde);
+  }
+
+  .Chappy__critical {
+    animation: none;
+  }
+}

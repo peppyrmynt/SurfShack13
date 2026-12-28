@@ -519,17 +519,24 @@
 			for(var/hit in 1 to target["armor"])
 				COOLDOWN_RESET(profile, action_cooldown)
 				TEST_ASSERT(profile.punch_chappy(), "Manual input breaks each plate")
-			// The strongest encounter needs more than one production tick.
-			for(var/tick in 1 to ceil(target["health"] / (profile.passive_rate() * 2)))
+			if(target["id"] == "revenge")
+				TEST_ASSERT(profile.produce(2), "Mechs damage Chappy after the last plate breaks")
+				var/exposed_health = profile.hunt_health
+				COOLDOWN_RESET(profile, action_cooldown)
+				TEST_ASSERT(profile.punch_chappy(), "Extra punches trigger a counter")
+				TEST_ASSERT_EQUAL(profile.hunt_health, exposed_health + 10000, "Chappy heals from mistimed punches")
+			var/ticks_needed = ceil(profile.hunt_health / (profile.passive_rate() * 2))
+			for(var/tick in 1 to ticks_needed)
 				profile.produce(2)
 		TEST_ASSERT_EQUAL(profile.hunt_wins, target_index, "Award one win per encounter")
-		TEST_ASSERT_EQUAL(("bubblegum" in profile.achievements), target_index == length(profile.hunt_specs), "Total Ash-Walker Death requires all four bosses")
+		TEST_ASSERT_EQUAL(("bubblegum" in profile.achievements), target_index >= 4, "Total Ash-Walker Death requires exactly the four Lavaland bosses")
+		TEST_ASSERT_EQUAL(("revenge" in profile.achievements), target_index == 5, "The bonus fight awards its own medal")
 	COOLDOWN_RESET(profile, action_cooldown)
-	TEST_ASSERT(!profile.start_hunt(), "Only four clears per shift")
+	TEST_ASSERT(!profile.start_hunt(), "Chappy can only be defeated once per shift")
 	TEST_ASSERT_EQUAL(profile.click_value(), 5, "All four hunt bonuses are additive")
 	TEST_ASSERT_EQUAL(profile.cores, 0, "Hunts give no currency")
 	TEST_ASSERT(profile.prestige(), "A completed hunt no longer blocks prestige")
-	TEST_ASSERT_EQUAL(profile.hunt_wins, 4, "Prestige cannot farm hunts")
+	TEST_ASSERT_EQUAL(profile.hunt_wins, 5, "Prestige cannot farm hunts")
 	TEST_ASSERT_EQUAL(profile.pending_doubloons(), 100, "Only the prestige pays Doubloons")
 	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
 	var/snapshot = profile.serialize_profile()
@@ -537,7 +544,8 @@
 	TEST_ASSERT(reloaded.load_saved_data(json_decode(snapshot)), "Reload after a hunt")
 	TEST_ASSERT_EQUAL(reloaded.hunt_wins, 0, "The next shift resets the hunt bonus")
 	TEST_ASSERT("colossus" in reloaded.achievements, "The Colossus medal persists")
-	TEST_ASSERT("bubblegum" in reloaded.achievements, "The final medal persists")
+	TEST_ASSERT("bubblegum" in reloaded.achievements, "The Lavaland medal persists")
+	TEST_ASSERT("revenge" in reloaded.achievements, "The revenge medal persists")
 
 /datum/unit_test/chappy_puncher_performance/Run()
 	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
@@ -722,7 +730,7 @@
 	var/force_critical = FALSE
 	var/critical_rolls = 0
 
-/datum/chappy_puncher_profile/test_critical/roll_critical_punch()
+/datum/chappy_puncher_profile/test_critical/roll_critical_punch(mob/player)
 	critical_rolls++
 	return force_critical
 
@@ -737,6 +745,8 @@
 	COOLDOWN_RESET(profile, action_cooldown)
 	TEST_ASSERT(profile.punch_chappy(SKILL_LEVEL_LEGENDARY), "Critical punch with Gaming bonus accepted")
 	TEST_ASSERT_EQUAL(profile.balance, 15, "Critical doubles all seven manual points")
+	TEST_ASSERT_EQUAL(profile.critical_points, 14, "Popup shows the actual critical value")
+	TEST_ASSERT(!COOLDOWN_FINISHED(profile, critical_popup), "A new critical starts a short popup")
 	TEST_ASSERT_EQUAL(profile.run_earned, 15, "Critical points count towards progression")
 	TEST_ASSERT_EQUAL(profile.lifetime_earned, 15, "Critical points count towards lifetime earnings")
 	TEST_ASSERT_EQUAL(profile.run_clicks, 2, "Critical still counts as one click")
@@ -758,6 +768,7 @@
 	COOLDOWN_RESET(profile, action_cooldown)
 	TEST_ASSERT(profile.punch_chappy(), "Critical at the balance limit credits only available room")
 	TEST_ASSERT_EQUAL(profile.balance, 10000000, "Critical cannot overflow the wallet")
+	TEST_ASSERT_EQUAL(profile.critical_points, 1, "Popup respects the credit cap")
 	COOLDOWN_RESET(profile, action_cooldown)
 	TEST_ASSERT(!profile.punch_chappy(), "Full wallet rejects manual input")
 	TEST_ASSERT_EQUAL(profile.critical_rolls, 4, "Full wallet rejects the critical roll")
@@ -772,3 +783,99 @@
 	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
 	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Critical earnings survive save and load")
 	TEST_ASSERT_EQUAL(reloaded.balance, 2, "Only credited points are saved, no critical state")
+
+/datum/unit_test/chappy_puncher_pilot_bonuses/Run()
+	var/datum/chappy_puncher_profile/test_critical/profile = allocate(/datum/chappy_puncher_profile/test_critical)
+	var/mob/living/carbon/human/player = allocate(/mob/living/carbon/human/consistent)
+	var/obj/item/clothing/gloves/boxing/gloves = allocate(/obj/item/clothing/gloves/boxing)
+	TEST_ASSERT_EQUAL(profile.critical_chance(player), 5, "Base critical chance is five percent")
+	TEST_ASSERT(!profile.boxing_bonus(player), "Unequipped gloves grant no bonus")
+	ADD_TRAIT(player, TRAIT_GAMER, TRAIT_SOURCE_UNIT_TESTS)
+	TEST_ASSERT_EQUAL(profile.critical_chance(player), 7, "Gamer adds two percentage points")
+	TEST_ASSERT(player.equip_to_slot_if_possible(gloves, ITEM_SLOT_GLOVES), "Pilot equips boxing gloves")
+	TEST_ASSERT(profile.boxing_bonus(player), "Equipped boxing gloves count")
+	TEST_ASSERT(profile.punch_chappy(SKILL_LEVEL_NONE, player), "Punch while wearing gloves")
+	TEST_ASSERT_EQUAL(profile.balance, 2, "Gloves add one to a normal click")
+	profile.force_critical = TRUE
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.punch_chappy(SKILL_LEVEL_NONE, player), "Critical with gloves")
+	TEST_ASSERT_EQUAL(profile.balance, 6, "Critical doubles the glove bonus")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.start_challenge("bare_fists"), "Start a drill")
+	TEST_ASSERT_EQUAL(profile.critical_chance(player), 5, "Drills ignore the Gamer quirk")
+	TEST_ASSERT(!profile.boxing_bonus(player), "Drills ignore worn equipment")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.finish_challenge(FALSE), "Exit drill")
+	player.dropItemToGround(gloves)
+	REMOVE_TRAIT(player, TRAIT_GAMER, TRAIT_SOURCE_UNIT_TESTS)
+	TEST_ASSERT(!profile.boxing_bonus(player), "Glove bonus ends on removal")
+	TEST_ASSERT_EQUAL(profile.critical_chance(player), 5, "Critical chance follows the pilot")
+
+/datum/unit_test/chappy_puncher_anomaly/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	profile.levels["loader"] = 2
+	profile.anomaly_countdown = 2
+	TEST_ASSERT(!profile.claim_anomaly(1), "Cannot claim before an anomaly")
+	TEST_ASSERT(!profile.produce(2, 0), "No progress in storage")
+	TEST_ASSERT_EQUAL(profile.anomaly_countdown, 2, "Blocked automation cannot spawn anomalies")
+	TEST_ASSERT(profile.produce(2), "Advance the live countdown")
+	TEST_ASSERT_EQUAL(COOLDOWN_TIMELEFT(profile, anomaly_window), 10 SECONDS, "Collection window lasts ten seconds")
+	TEST_ASSERT_EQUAL(profile.anomaly_reward(1), 60, "Offer thirty seconds of automation")
+	TEST_ASSERT(!profile.claim_anomaly(0), "Moving to a locker blocks collection")
+	TEST_ASSERT(!profile.claim_anomaly(10), "Invalid production multiplier rejected")
+	TEST_ASSERT(profile.claim_anomaly(0.5), "Claim away from station")
+	TEST_ASSERT_EQUAL(profile.balance, 34, "Location halves the anomaly reward")
+	TEST_ASSERT_EQUAL(profile.shift_punches, 34, "Count actual earnings once")
+	TEST_ASSERT(!profile.claim_anomaly(1), "Second PDA cannot claim the same anomaly")
+	profile.anomaly_countdown = 2
+	COOLDOWN_START(profile, overclock_active, 30 SECONDS)
+	profile.produce(2)
+	TEST_ASSERT_EQUAL(profile.anomaly_reward(1), 90, "Overclock applies to the current rate")
+	profile.balance = 9999999
+	TEST_ASSERT_EQUAL(profile.anomaly_reward(1), 1, "Clamp the displayed award to the wallet")
+	TEST_ASSERT(profile.claim_anomaly(1), "Claim up to the wallet cap")
+	TEST_ASSERT_EQUAL(profile.balance, 10000000, "No overflow from an anomaly")
+	COOLDOWN_START(profile, anomaly_window, 10 SECONDS)
+	TEST_ASSERT(profile.start_challenge("autopilot"), "Enter a drill with an active anomaly")
+	TEST_ASSERT(COOLDOWN_FINISHED(profile, anomaly_window), "Offers expire on run changes")
+	profile.levels["loader"] = 1
+	profile.anomaly_countdown = 2
+	profile.produce(2)
+	TEST_ASSERT_EQUAL(profile.anomaly_countdown, 2, "Drills never advance the countdown")
+	COOLDOWN_RESET(profile, action_cooldown)
+	profile.finish_challenge(FALSE)
+	profile.balance = 0
+	profile.produce(2)
+	profile.anomaly_window = world.time
+	TEST_ASSERT(!profile.claim_anomaly(1), "Expired anomalies pay nothing")
+	COOLDOWN_START(profile, anomaly_window, 10 SECONDS)
+	TEST_ASSERT(profile.load_saved_data(json_decode(profile.serialize_profile())), "Normal earnings reload")
+	TEST_ASSERT(!profile.claim_anomaly(1), "Reloading an authoritative snapshot closes old offers")
+	var/datum/chappy_puncher_profile/reloaded = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT(reloaded.load_saved_data(json_decode(profile.serialize_profile())), "Reload in a new shift")
+	TEST_ASSERT(!reloaded.claim_anomaly(1), "No anomaly persisted into a new shift")
+	TEST_ASSERT_EQUAL(reloaded.shift_punches, 0, "No previous shift score carries over")
+
+/datum/unit_test/chappy_puncher_leaderboard/Run()
+	var/list/profiles = list()
+	for(var/key in list("delta", "bravo", "alpha", "charlie", "echo"))
+		var/datum/chappy_puncher_profile/pilot = allocate(/datum/chappy_puncher_profile)
+		pilot.account_ckey = key
+		profiles[key] = pilot
+	TEST_ASSERT_EQUAL(length(chappy_puncher_leaderboard(profiles)), 0, "No leaderboard for idle players")
+	var/datum/chappy_puncher_profile/first = profiles["alpha"]
+	first.gain(10000000)
+	first.reset_run(75)
+	first.gain(9000001)
+	var/datum/chappy_puncher_profile/second = profiles["bravo"]
+	second.gain(9999999)
+	var/datum/chappy_puncher_profile/third = profiles["charlie"]
+	third.gain(9999999)
+	var/datum/chappy_puncher_profile/fourth = profiles["delta"]
+	fourth.gain(100)
+	var/list/results = chappy_puncher_leaderboard(profiles)
+	TEST_ASSERT_EQUAL(length(results), 3, "Only the top three players appear")
+	TEST_ASSERT_EQUAL(results[1], "1. alpha — 19000001 punches", "Count across runs without rounding or seed grants")
+	TEST_ASSERT_EQUAL(results[2], "2. bravo — 9999999 punches", "Break ties by ckey")
+	TEST_ASSERT_EQUAL(results[3], "3. charlie — 9999999 punches", "Keep both tied pilots")
+	TEST_ASSERT_EQUAL(first.pending_doubloons(), 0, "Rankings never grant Doubloons")

@@ -7,6 +7,8 @@
 #define CHAPPY_PUNCHER_PRESTIGE_TARGET 1000000
 #define CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT 5000
 #define CHAPPY_PUNCHER_CRITICAL_CHANCE 5
+#define CHAPPY_PUNCHER_LAVALAND_BOSSES 4
+#define CHAPPY_PUNCHER_ANOMALY_SECONDS 30
 #define CHAPPY_PUNCHER_MAX_RANK 100
 // Legacy migration may combine up to 255 slots of 100 pending prestiges each.
 #define CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES 25500
@@ -90,11 +92,16 @@
 
 	var/gaming_level = user.mind?.get_skill_level(/datum/skill/gaming) || SKILL_LEVEL_NONE
 	var/pwr_bonus = profile.pwr_game_bonus(user)
+	var/boxing_bonus = profile.boxing_bonus(user)
 	data["available"] = TRUE
 	data["balance"] = profile.balance
 	data["balance_cap"] = CHAPPY_PUNCHER_MAX_BALANCE
-	data["per_click"] = profile.click_value(gaming_level, pwr_bonus)
-	data["critical_chance"] = CHAPPY_PUNCHER_CRITICAL_CHANCE
+	data["per_click"] = profile.click_value(gaming_level, pwr_bonus, boxing_bonus)
+	data["critical_chance"] = profile.critical_chance(user)
+	data["boxing_bonus"] = boxing_bonus
+	if(!COOLDOWN_FINISHED(profile, critical_popup))
+		data["critical_id"] = profile.critical_popup
+		data["critical_points"] = profile.critical_points
 	data["pwr_game_bonus"] = pwr_bonus
 	data["gaming_level"] = SSskills.level_names[gaming_level]
 	data["gaming_bonus"] = profile.gaming_bonus(gaming_level)
@@ -113,7 +120,11 @@
 	data["overclock_cooldown_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, overclock_cooldown) / 10)
 	data["can_overclock"] = production_multiplier > 0 && profile.can_overclock(base_rate)
 	data["production_multiplier"] = production_multiplier
+	if(!COOLDOWN_FINISHED(profile, anomaly_window))
+		data["anomaly_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, anomaly_window) / (1 SECONDS))
+		data["anomaly_reward"] = profile.anomaly_reward(production_multiplier)
 	data["hunts"] = profile.hunt_specs
+	data["hunt_bonus"] = profile.hunt_bonus()
 	data["hunt_wins"] = profile.hunt_wins
 	data["hunt_duration"] = CHAPPY_PUNCHER_HUNT_DURATION / (1 SECONDS)
 	data["hunt_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, hunt_timer) / (1 SECONDS))
@@ -158,7 +169,7 @@
 	if(!profile?.loaded)
 		return FALSE
 	// Only known button actions can produce the local console typing sound.
-	var/static/list/sound_actions = list("button_sound", "punch", "overclock", "start_hunt", "retreat", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge")
+	var/static/list/sound_actions = list("button_sound", "punch", "claim_anomaly", "overclock", "start_hunt", "retreat", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge")
 	if(action in sound_actions)
 		if(COOLDOWN_FINISHED(profile, typing_cooldown))
 			COOLDOWN_START(profile, typing_cooldown, 0.1 SECONDS)
@@ -180,6 +191,8 @@
 				return FALSE
 			COOLDOWN_START(profile, punch_ui_cooldown, 0.3 SECONDS)
 			return TRUE
+		if("claim_anomaly")
+			return profile.claim_anomaly(chappy_puncher_production_multiplier(ui.user))
 		if("overclock")
 			return chappy_puncher_production_multiplier(ui.user) > 0 && profile.activate_overclock()
 		if("start_hunt")
@@ -227,6 +240,14 @@
 	var/pending_round_id
 	/// Current round prestige count, including during a database outage.
 	var/round_prestiges = 0
+	/// Shift leaderboard totals stay in memory. Split counts keep single punches exact.
+	var/shift_millions = 0
+	var/shift_punches = 0
+	/// Short-lived UI feedback and anomaly state shared by every PDA for this account.
+	var/critical_points = 0
+	COOLDOWN_DECLARE(critical_popup)
+	var/anomaly_countdown
+	COOLDOWN_DECLARE(anomaly_window)
 	/// Manual limit for isolated, non-database unit-test profiles.
 	var/manual_clicks_this_round = 0
 	COOLDOWN_DECLARE(typing_cooldown)
@@ -248,6 +269,7 @@
 		list("id" = "ash_drake", "name" = "Ash Drake", "stages" = 2, "armor" = 10, "health" = 2000),
 		list("id" = "colossus", "name" = "Colossus", "stages" = 3, "armor" = 12, "health" = 15000),
 		list("id" = "bubblegum", "name" = "Bubblegum", "stages" = 4, "armor" = 15, "health" = 45000),
+		list("id" = "revenge", "name" = "Chappy's Revenge", "stages" = 5, "armor" = 18, "health" = 75000, "counter_heal" = 10000),
 	)
 	var/loaded = TRUE
 	var/loading = FALSE
@@ -327,6 +349,7 @@
 		"ash_drake" = list("name" = "Fireproof chassis", "description" = "Defeat the simulated Ash Drake."),
 		"colossus" = list("name" = "Judgement day", "description" = "Defeat the simulated Colossus."),
 		"bubblegum" = list("name" = "Total Ash-Walker Death", "description" = "Defeat all four Lavaland bosses in one shift."),
+		"revenge" = list("name" = "I Think I've Had Enough of This Game", "description" = "Defeat Chappy's Revenge after all four Lavaland bosses in one shift."),
 		"challenge" = list("name" = "NT certification", "description" = "Complete a challenge."),
 		"all_challenges" = list("name" = "Surf Shack: The Movie", "description" = "Complete every challenge."),
 	)
@@ -376,14 +399,25 @@
 	var/mob/living/player = user
 	return (player.reagents && player.has_reagent(/datum/reagent/consumable/pwr_game)) ? 1 : 0
 
-/datum/chappy_puncher_profile/proc/click_value(gaming_level = SKILL_LEVEL_NONE, pwr_bonus = 0)
+/datum/chappy_puncher_profile/proc/boxing_bonus(mob/player)
+	return !challenge_id && isliving(player) && istype(player.get_item_by_slot(ITEM_SLOT_GLOVES), /obj/item/clothing/gloves/boxing)
+
+/datum/chappy_puncher_profile/proc/critical_chance(mob/player)
+	return CHAPPY_PUNCHER_CRITICAL_CHANCE + ((!challenge_id && player && HAS_TRAIT(player, TRAIT_GAMER)) ? 2 : 0)
+
+/// The optional revenge fight awards a medal only.
+/datum/chappy_puncher_profile/proc/hunt_bonus()
+	return min(hunt_wins, CHAPPY_PUNCHER_LAVALAND_BOSSES)
+
+/datum/chappy_puncher_profile/proc/click_value(gaming_level = SKILL_LEVEL_NONE, pwr_bonus = 0, boxing_bonus = 0)
 	if(!can_punch())
 		return 0
 	var/value = 1 + levels["gloves"]
 	if(!challenge_id)
 		value += 2 * perk_levels["actuators"]
 		value = round(value * (100 + 5 * prestige_rank) / 100)
-		value += hunt_wins
+		value += hunt_bonus()
+		value += boxing_bonus ? 1 : 0
 		value += pwr_bonus ? 1 : 0
 	return value + gaming_bonus(gaming_level)
 
@@ -425,6 +459,7 @@
 	if(!can_start_hunt() || !COOLDOWN_FINISHED(src, action_cooldown))
 		return FALSE
 	var/list/target = hunt_specs[hunt_wins + 1]
+	COOLDOWN_RESET(src, anomaly_window)
 	hunt_stage = 1
 	hunt_armor = target["armor"]
 	hunt_health = target["health"]
@@ -494,6 +529,10 @@
 	if(earned <= 0)
 		return FALSE
 	balance += earned
+	shift_punches += earned
+	if(shift_punches >= CHAPPY_PUNCHER_PRESTIGE_TARGET)
+		shift_millions += round(shift_punches / CHAPPY_PUNCHER_PRESTIGE_TARGET)
+		shift_punches %= CHAPPY_PUNCHER_PRESTIGE_TARGET
 	run_earned += earned
 	var/millions = round(run_earned / CHAPPY_PUNCHER_PRESTIGE_TARGET)
 	run_earned_millions = min(CHAPPY_PUNCHER_MAX_RANK, run_earned_millions + millions)
@@ -519,7 +558,28 @@
 		return FALSE
 	if(!COOLDOWN_FINISHED(src, hunt_timer))
 		hunt_damage(balance - old_balance)
+	else if(!challenge_id && balance < CHAPPY_PUNCHER_MAX_BALANCE)
+		// Count live automation only. No wall-clock catch-up or per-player timers.
+		if(isnull(anomaly_countdown))
+			anomaly_countdown = rand(180, 360)
+		anomaly_countdown -= min(seconds_per_tick, 5)
+		if(anomaly_countdown <= 0)
+			COOLDOWN_START(src, anomaly_window, 10 SECONDS)
+			anomaly_countdown = rand(180, 360)
 	return TRUE
+
+/// Recompute the award from the live fleet and location at collection time.
+/datum/chappy_puncher_profile/proc/anomaly_reward(multiplier)
+	if(!loaded || saving || challenge_id || !COOLDOWN_FINISHED(src, hunt_timer) || COOLDOWN_FINISHED(src, anomaly_window) || (multiplier != 1 && multiplier != 0.5))
+		return 0
+	return min(CHAPPY_PUNCHER_MAX_BALANCE - balance, round(automation_rate() * multiplier * CHAPPY_PUNCHER_ANOMALY_SECONDS))
+
+/datum/chappy_puncher_profile/proc/claim_anomaly(multiplier)
+	var/award = anomaly_reward(multiplier)
+	if(award <= 0)
+		return FALSE
+	COOLDOWN_RESET(src, anomaly_window)
+	return gain(award)
 
 /datum/chappy_puncher_profile/proc/train_gaming(mob/player)
 	// Award skill XP only for accepted manual input, not automated production.
@@ -531,8 +591,8 @@
 		player.played_game()
 
 /// Only an accepted manual input rolls for a critical, never a production tick.
-/datum/chappy_puncher_profile/proc/roll_critical_punch()
-	return prob(CHAPPY_PUNCHER_CRITICAL_CHANCE)
+/datum/chappy_puncher_profile/proc/roll_critical_punch(mob/player)
+	return prob(critical_chance(player))
 
 /// Balance changes and cooldowns are shared among all PDAs used by this account.
 /datum/chappy_puncher_profile/proc/punch_chappy(gaming_level = SKILL_LEVEL_NONE, mob/player = null)
@@ -541,8 +601,8 @@
 	COOLDOWN_START(src, action_cooldown, 0.1 SECONDS)
 	if(balance >= CHAPPY_PUNCHER_MAX_BALANCE)
 		return FALSE
-	var/value = click_value(gaming_level, pwr_game_bonus(player))
-	var/critical = roll_critical_punch()
+	var/value = click_value(gaming_level, pwr_game_bonus(player), boxing_bonus(player))
+	var/critical = roll_critical_punch(player)
 	if(critical)
 		value *= 2
 	if(account_ckey)
@@ -553,13 +613,26 @@
 	lifetime_clicks = min(CHAPPY_PUNCHER_MAX_STAT, lifetime_clicks + 1)
 	if(!challenge_id)
 		overclock_charge = min(CHAPPY_PUNCHER_OVERCLOCK_CHARGE, overclock_charge + 1)
-		if(hunt_armor && !COOLDOWN_FINISHED(src, hunt_timer))
-			hunt_armor--
+		if(!COOLDOWN_FINISHED(src, hunt_timer))
+			if(hunt_armor)
+				hunt_armor--
+				if(!hunt_armor)
+					// Show the switch to automatic damage immediately so the pilot can stop punching.
+					COOLDOWN_RESET(src, punch_ui_cooldown)
+			else if(hunt_wins == CHAPPY_PUNCHER_LAVALAND_BOSSES)
+				// Chappy counters extra punches while exposed. Only the simulated boss heals.
+				var/list/target = hunt_specs[hunt_wins + 1]
+				hunt_health = min(target["health"], hunt_health + target["counter_heal"])
+	var/old_balance = balance
 	if(!gain(value))
 		return FALSE
 	// Reuse Intento's gamified harm sound. Keep it quiet and private to the pilot.
-	if(critical && player)
-		player.playsound_local(get_turf(player), 'sound/items/intents/Harm.ogg', 15, FALSE, pressure_affected = FALSE, use_reverb = FALSE)
+	if(critical)
+		critical_points = balance - old_balance
+		COOLDOWN_START(src, critical_popup, 1 SECONDS)
+		COOLDOWN_RESET(src, punch_ui_cooldown)
+		if(player)
+			player.playsound_local(get_turf(player), 'sound/items/intents/Harm.ogg', 15, FALSE, pressure_affected = FALSE, use_reverb = FALSE)
 	return TRUE
 
 /// Quote only affordable levels, using the same routine for display and transactions.
@@ -659,6 +732,7 @@
 /datum/chappy_puncher_profile/proc/reset_run(seed)
 	// End the boost without resetting the account-wide recharge cooldown.
 	COOLDOWN_RESET(src, overclock_active)
+	COOLDOWN_RESET(src, anomaly_window)
 	balance = seed
 	for(var/upgrade_id in upgrade_specs)
 		levels[upgrade_id] = 0
@@ -808,6 +882,8 @@
 /datum/chappy_puncher_profile/proc/achievement_data()
 	var/list/data = list()
 	for(var/id in achievement_specs)
+		if(id == "revenge" && hunt_wins < CHAPPY_PUNCHER_LAVALAND_BOSSES && !(id in achievements))
+			continue
 		var/list/spec = achievement_specs[id]
 		data += list(list("id" = id, "name" = spec["name"], "description" = spec["description"], "unlocked" = (id in achievements)))
 	return data
@@ -849,6 +925,8 @@
 	if(!run)
 		return FALSE
 	restore_run(run)
+	COOLDOWN_RESET(src, anomaly_window)
+	COOLDOWN_RESET(src, critical_popup)
 	dirty = FALSE
 	if(saved_data["version"] == 1)
 		// Old saves lack production totals. Reconstruct at least the value of
@@ -1074,6 +1152,36 @@
 				to_chat(owner, span_rose(span_bold("[amount] Doubloons deposited to your account! Reason: Slappy Chappy round-end prestige")))
 	return success
 
+/// Keep just three entries, with alphabetical ties. No database reads or rewards.
+/proc/chappy_puncher_leaderboard(list/profiles)
+	var/list/leaders = list()
+	for(var/key in profiles)
+		var/datum/chappy_puncher_profile/pilot = profiles[key]
+		if(!pilot.shift_millions && !pilot.shift_punches)
+			continue
+		var/position = 1
+		for(var/datum/chappy_puncher_profile/other as anything in leaders)
+			if(pilot.shift_millions != other.shift_millions)
+				if(pilot.shift_millions > other.shift_millions)
+					break
+			else if(pilot.shift_punches != other.shift_punches)
+				if(pilot.shift_punches > other.shift_punches)
+					break
+			else if(sorttext(pilot.account_ckey, other.account_ckey) > 0)
+				break
+			position++
+		if(position <= 3)
+			leaders.Insert(position, pilot)
+			if(length(leaders) > 3)
+				leaders.Cut(4)
+	var/list/lines = list()
+	for(var/datum/chappy_puncher_profile/pilot as anything in leaders)
+		var/total = num2text(pilot.shift_punches, 6)
+		if(pilot.shift_millions)
+			total = "[pilot.shift_millions][add_leading(total, 6, "0")]"
+		lines += "[length(lines) + 1]. [html_encode(pilot.account_ckey)] — [total] punches"
+	return lines
+
 /// Called only after the ticker has transitioned to GAME_STATE_FINISHED.
 /// The report is built from database rows (including disconnected players).
 /// Retry outstanding settlements from completed rounds or earlier rounds on this server at a
@@ -1132,8 +1240,14 @@
 		var/datum/chappy_puncher_profile/profile = chappy_puncher_profiles[key]
 		if(profile.round_prestiges && !reported[key])
 			report += "[html_encode(profile.account_ckey)]: [profile.round_prestiges] prestige[profile.round_prestiges == 1 ? "" : "s"] — payment pending database confirmation."
+	var/list/leaders = chappy_puncher_leaderboard(chappy_puncher_profiles)
+	var/list/sections = list()
+	if(length(leaders))
+		sections += "<h2>Slappy Chappy — Top Pilots This Shift</h2>[leaders.Join("<br>")]"
 	if(length(report))
-		return "<div class='panel'><h2>Slappy Chappy Prestiges</h2>[report.Join("<br>")]</div>"
+		sections += "<h2>Slappy Chappy Prestiges</h2>[report.Join("<br>")]"
+	if(length(sections))
+		return "<div class='panel'>[sections.Join("")]</div>"
 
 /// Accept only canonical authenticated ckeys, never a supplied file path or SQL fragment.
 /proc/chappy_puncher_valid_ckey(account_ckey)
@@ -1198,6 +1312,8 @@
 #undef CHAPPY_PUNCHER_PRESTIGE_TARGET
 #undef CHAPPY_PUNCHER_MANUAL_ROUND_LIMIT
 #undef CHAPPY_PUNCHER_CRITICAL_CHANCE
+#undef CHAPPY_PUNCHER_LAVALAND_BOSSES
+#undef CHAPPY_PUNCHER_ANOMALY_SECONDS
 #undef CHAPPY_PUNCHER_MAX_RANK
 #undef CHAPPY_PUNCHER_MAX_PENDING_PRESTIGES
 #undef CHAPPY_PUNCHER_MAX_CORES
