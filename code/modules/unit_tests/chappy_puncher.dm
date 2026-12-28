@@ -77,6 +77,51 @@
 	TEST_ASSERT(!reloaded.buy_upgrade("loader"), "Cannot purchase an upgrade above the level cap")
 	TEST_ASSERT_EQUAL(reloaded.levels["loader"], 30, "Maxed level must stay unchanged")
 
+/datum/unit_test/chappy_puncher_feedback/Run()
+	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
+	TEST_ASSERT_EQUAL(profile.production_status(1, 0), "no_equipment", "A fresh fleet explains why it cannot produce")
+	TEST_ASSERT_EQUAL(profile.production_status(0, 10), "storage", "Storage pauses production regardless of equipment")
+	TEST_ASSERT_EQUAL(profile.production_status(0.5, 10), "remote", "Other z-levels explain the reduced output")
+	TEST_ASSERT_EQUAL(profile.production_status(1, 10), "active", "An active fleet reports normal output")
+	profile.saving = TRUE
+	TEST_ASSERT_EQUAL(profile.production_status(1, 10), "saving", "Saving takes priority over normal output")
+	profile.saving = FALSE
+	profile.balance = 10000000
+	TEST_ASSERT_EQUAL(profile.production_status(1, 10), "capacity", "A full balance reports the capacity limit")
+	profile.balance = 0
+	profile.challenge_id = "bare_fists"
+	TEST_ASSERT_EQUAL(profile.production_status(1, 0), "manual_drill", "The manual drill explains its production restriction")
+	profile.challenge_id = "low_power"
+	TEST_ASSERT_EQUAL(profile.production_status(1, 5), "low_power", "The delamination drill explains reduced output")
+	profile.challenge_id = ""
+	profile.prestige_rank = 7
+	profile.lifetime_earned = 750
+	profile.hunt_wins = 2
+	profile.levels["loader"] = 1
+	profile.levels["mauler"] = 2
+	profile.completed_challenges += "bare_fists"
+	var/snapshot = profile.serialize_profile()
+	var/list/progress = profile.achievement_progress("ten_prestiges")
+	TEST_ASSERT_EQUAL(progress["current"], 7, "Prestige progress reads the current rank")
+	TEST_ASSERT_EQUAL(progress["target"], 10, "No Life requires ten prestiges")
+	progress = profile.achievement_progress("thousand")
+	TEST_ASSERT_EQUAL(progress["current"], 750, "Punch progress reads saved lifetime production")
+	progress = profile.achievement_progress("bubblegum")
+	TEST_ASSERT_EQUAL(progress["current"], 2, "Boss progress reads current shift wins")
+	TEST_ASSERT_EQUAL(progress["target"], 4, "The final Lavaland boss requires all four wins")
+	progress = profile.achievement_progress("max_equipment")
+	TEST_ASSERT_EQUAL(progress["current"], 2, "Equipment progress selects the closest level cap")
+	TEST_ASSERT_EQUAL(progress["target"], 3, "The Mauler's cap is three")
+	progress = profile.achievement_progress("full_fleet")
+	TEST_ASSERT_EQUAL(progress["current"], 2, "Fleet progress counts distinct automated mechs")
+	TEST_ASSERT_EQUAL(progress["target"], 7, "All seven automated mech models are required")
+	progress = profile.achievement_progress("all_challenges")
+	TEST_ASSERT_EQUAL(progress["current"], 1, "Drill progress counts completed certifications")
+	TEST_ASSERT_EQUAL(progress["target"], length(profile.challenge_specs), "Drill total follows the actual catalogue")
+	for(var/list/entry as anything in profile.achievement_data())
+		TEST_ASSERT(entry["id"] != "revenge", "Progress must not reveal the secret fight early")
+	TEST_ASSERT_EQUAL(profile.serialize_profile(), snapshot, "Reading UI progress must not modify the persisted profile")
+
 /datum/unit_test/chappy_puncher_progression/Run()
 	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
 	// Bulk buying uses the full escalating price, not the price of the first level.

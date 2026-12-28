@@ -57,6 +57,7 @@ type Achievement = {
   name: string;
   description: string;
   unlocked: BooleanLike;
+  progress?: { current: number; target: number };
 };
 
 type Hunt = {
@@ -67,6 +68,18 @@ type Hunt = {
   counter_heal?: number;
   health: number;
 };
+
+const productionMessages = {
+  active: 'Automation operating normally.',
+  saving: 'Automation paused while saving.',
+  storage: 'Automation paused in a locker or without a valid location.',
+  capacity: 'Punch storage full. Requisition equipment to resume.',
+  manual_drill: 'Automation disabled by the manual-only drill.',
+  no_equipment: 'No automated mechs. Requisition a training rig.',
+  remote: 'Away from station and Lavaland: 50% automation.',
+  low_power: 'Delamination drill: reduced automation output.',
+  overclock: 'Emergency overclock: +50% automation.',
+} as const;
 
 type Data = {
   available: BooleanLike;
@@ -105,6 +118,7 @@ type Data = {
   hunt_health: number;
   can_hunt: BooleanLike;
   production_multiplier: number;
+  production_status: keyof typeof productionMessages;
   can_punch: BooleanLike;
   manual_clicks_remaining: number;
   manual_click_limit: number;
@@ -852,6 +866,78 @@ function PrestigePanel(props: { earned: number }) {
   );
 }
 
+const trainingTips = [
+  'Requisition a Ripley to begin automatic punching.',
+  'Pwr Game grants +1 manual punch while it is in your system.',
+  'Improve your Gaming skill to punch harder outside drills.',
+  'Keep your powered PDA on your person to earn automatic punches.',
+  'Automation stops in lockers. Even Nanotrasen cannot punch through them.',
+  'Station and Lavaland provide full output. Other z-levels halve it.',
+  'Charge emergency overclock with 100 manual punches.',
+  'Crack a Lavaland target’s armour manually before your fleet can damage it.',
+  'Prestige Doubloons are paid at the end of the shift, not immediately.',
+  'Industrial mechs receive free retrofits every five equipment levels.',
+];
+
+function TrainingTip() {
+  const [tip, setTip] = useState(() =>
+    Math.floor(Math.random() * trainingTips.length),
+  );
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTip(
+        (previous) =>
+          (previous +
+            1 +
+            Math.floor(Math.random() * (trainingTips.length - 1))) %
+          trainingTips.length,
+      );
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <Box mt={1} color="label" fontSize="11px">
+      <Box inline bold>
+        NT Training Tip:{' '}
+      </Box>
+      {trainingTips[tip]}
+    </Box>
+  );
+}
+
+const punchMilestones = [100, 1000, 10000, 100000, 1000000, 10000000];
+
+function PunchMilestone(props: { earned: number }) {
+  const previous = useRef(props.earned);
+  const [milestone, setMilestone] = useState(0);
+  useEffect(() => {
+    // Announce the highest newly crossed milestone, never replay old saves.
+    for (let i = punchMilestones.length - 1; i >= 0; i--) {
+      const threshold = punchMilestones[i];
+      if (previous.current < threshold && props.earned >= threshold) {
+        setMilestone(threshold);
+        break;
+      }
+    }
+    previous.current = Math.max(previous.current, props.earned);
+  }, [props.earned]);
+  useEffect(() => {
+    if (!milestone) {
+      return;
+    }
+    const timer = setTimeout(() => setMilestone(0), 4000);
+    return () => clearTimeout(timer);
+  }, [milestone]);
+  if (!milestone) {
+    return null;
+  }
+  return (
+    <NoticeBox success>
+      <Icon name="trophy" /> Milestone! {format(milestone)} lifetime punches!
+    </NoticeBox>
+  );
+}
+
 function TrainingControls(props: {
   bag: string;
   revenge: boolean;
@@ -869,7 +955,7 @@ function TrainingControls(props: {
     saving,
     account_doubloons,
     per_second,
-    production_multiplier,
+    production_status,
     can_punch,
     manual_clicks_remaining,
     manual_click_limit,
@@ -955,14 +1041,20 @@ function TrainingControls(props: {
             )}
           </Box>
           <Box color="label">Punches · {format(per_second)}/sec</Box>
-          {production_multiplier === 0 && (
-            <Box color="bad">Automation paused inside storage.</Box>
-          )}
-          {production_multiplier === 0.5 && (
-            <Box color="average">
-              Away from station and Lavaland: 50% automation.
-            </Box>
-          )}
+          <Box
+            color={
+              production_status === 'active' ||
+              production_status === 'overclock'
+                ? 'good'
+                : 'average'
+            }
+            fontSize="11px"
+          >
+            {productionMessages[production_status]}
+            {production_status === 'remote' &&
+              data.challenge_id === 'low_power' &&
+              ' Delamination penalty also applies.'}
+          </Box>
           <Stack align="center">
             <Stack.Item>
               <SuperMatterSprite />
@@ -1033,6 +1125,8 @@ function TrainingControls(props: {
       {manual_clicks_remaining === 0 && (
         <NoticeBox>Manual punches reset next shift.</NoticeBox>
       )}
+      <PunchMilestone earned={data.lifetime_earned} />
+      <TrainingTip />
     </>
   );
 }
@@ -1111,18 +1205,11 @@ export function NtosChappyPuncher() {
             (tab === 'Robotics' || tab === 'Hunts' || !!currentHunt) && (
               <Overclock />
             )}
-          {!!saving && <Box color="label">Saving progress...</Box>}
           {!!pending_doubloons && (
             <NoticeBox>
               {format(pending_doubloons)} Doubloons earned, payable at round
               end.
             </NoticeBox>
-          )}
-          {balance >= balance_cap && (
-            <Box color="average">
-              Simulation credit limit reached. Requisition equipment to resume
-              production.
-            </Box>
           )}
           {!challenge &&
             !currentHunt &&
@@ -1306,6 +1393,16 @@ export function NtosChappyPuncher() {
                       <Stack.Item grow>
                         <Box bold>{entry.name}</Box>
                         <Box color="label">{entry.description}</Box>
+                        {!entry.unlocked && !!entry.progress?.target && (
+                          <ProgressBar
+                            value={
+                              entry.progress.current / entry.progress.target
+                            }
+                          >
+                            {format(entry.progress.current)} /{' '}
+                            {format(entry.progress.target)}
+                          </ProgressBar>
+                        )}
                       </Stack.Item>
                     </Stack>
                   </Stack.Item>

@@ -112,7 +112,8 @@
 	var/production_multiplier = chappy_puncher_production_multiplier(user)
 	var/fleet = profile.fleet_rate()
 	var/base_rate = profile.passive_rate(fleet)
-	data["per_second"] = profile.automation_rate(base_rate) * production_multiplier
+	data["production_status"] = profile.production_status(production_multiplier, base_rate)
+	data["per_second"] = (profile.saving || profile.balance >= CHAPPY_PUNCHER_MAX_BALANCE) ? 0 : profile.automation_rate(base_rate) * production_multiplier
 	data["base_per_second"] = base_rate * production_multiplier
 	data["overclock_charge"] = profile.overclock_charge
 	data["overclock_charge_target"] = CHAPPY_PUNCHER_OVERCLOCK_CHARGE
@@ -500,6 +501,26 @@
 		return rate * 1.5
 	return rate
 
+/// Read-only explanation of the current production gate, for the PDA display.
+/datum/chappy_puncher_profile/proc/production_status(multiplier, base_rate)
+	if(saving)
+		return "saving"
+	if(!multiplier)
+		return "storage"
+	if(balance >= CHAPPY_PUNCHER_MAX_BALANCE)
+		return "capacity"
+	if(challenge_id == "bare_fists")
+		return "manual_drill"
+	if(!base_rate)
+		return "no_equipment"
+	if(multiplier == 0.5)
+		return "remote"
+	if(challenge_id == "low_power")
+		return "low_power"
+	if(!challenge_id && !COOLDOWN_FINISHED(src, overclock_active))
+		return "overclock"
+	return "active"
+
 /datum/chappy_puncher_profile/proc/can_overclock(rate = null)
 	return loaded && !saving && !challenge_id && overclock_charge >= CHAPPY_PUNCHER_OVERCLOCK_CHARGE && COOLDOWN_FINISHED(src, overclock_cooldown) && (isnull(rate) ? passive_rate() : rate) > 0 && balance < CHAPPY_PUNCHER_MAX_BALANCE
 
@@ -879,13 +900,65 @@
 	unlock_achievement("challenge", length(completed_challenges) >= 1)
 	unlock_achievement("all_challenges", length(completed_challenges) == length(challenge_specs))
 
+/// Derive progress from existing counters; nothing here is saved or affects unlocking.
+/datum/chappy_puncher_profile/proc/achievement_progress(id)
+	var/current = 0
+	var/target = 1
+	switch(id)
+		if("first_punch", "hundred_clicks")
+			current = lifetime_clicks
+			target = id == "first_punch" ? 1 : 100
+		if("thousand", "hundred_thousand", "million", "ten_million")
+			var/static/list/earning_targets = list("thousand" = 1000, "hundred_thousand" = 100000, "million" = 1000000, "ten_million" = 10000000)
+			current = lifetime_earned
+			target = earning_targets[id]
+		if("automation")
+			current = passive_rate() > 0
+		if("max_equipment")
+			// Report the equipment closest to its individual level cap.
+			for(var/upgrade_id in upgrade_specs)
+				var/level_cap = max_upgrade_level(upgrade_id)
+				if(levels[upgrade_id] / level_cap > current / target)
+					current = levels[upgrade_id]
+					target = level_cap
+			if(target == 1 && !current)
+				target = max_upgrade_level("gloves")
+		if("prestige", "five_prestiges", "ten_prestiges")
+			var/static/list/rank_targets = list("prestige" = 1, "five_prestiges" = 5, "ten_prestiges" = 10)
+			current = prestige_rank
+			target = rank_targets[id]
+		if("full_fleet")
+			target = 0
+			var/list/fleet_levels = levels
+			if(challenge_id && normal_backup)
+				fleet_levels = normal_backup["levels"]
+			for(var/upgrade_id in upgrade_specs)
+				if(upgrade_specs[upgrade_id]["passive"])
+					target++
+					if(fleet_levels[upgrade_id])
+						current++
+		if("overclocked")
+			current = (id in achievements)
+		if("goliath", "ash_drake", "colossus", "bubblegum", "revenge")
+			var/static/list/hunt_targets = list("goliath" = 1, "ash_drake" = 2, "colossus" = 3, "bubblegum" = 4, "revenge" = 5)
+			current = hunt_wins
+			target = hunt_targets[id]
+		if("challenge", "all_challenges")
+			current = length(completed_challenges)
+			target = id == "challenge" ? 1 : length(challenge_specs)
+	return list("current" = clamp(current, 0, target), "target" = target)
+
 /datum/chappy_puncher_profile/proc/achievement_data()
 	var/list/data = list()
 	for(var/id in achievement_specs)
 		if(id == "revenge" && hunt_wins < CHAPPY_PUNCHER_LAVALAND_BOSSES && !(id in achievements))
 			continue
 		var/list/spec = achievement_specs[id]
-		data += list(list("id" = id, "name" = spec["name"], "description" = spec["description"], "unlocked" = (id in achievements)))
+		var/unlocked = (id in achievements)
+		var/list/entry = list("id" = id, "name" = spec["name"], "description" = spec["description"], "unlocked" = unlocked)
+		if(!unlocked)
+			entry["progress"] = achievement_progress(id)
+		data += list(entry)
 	return data
 
 /// Sanitize both live and suspended run records using the same rules.
