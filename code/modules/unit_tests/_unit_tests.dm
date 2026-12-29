@@ -312,6 +312,7 @@
 #include "trauma_granting.dm"
 #include "turf_icons.dm"
 #include "unit_test.dm"
+#include "upstream_security.dm"
 #include "verify_config_tags.dm"
 #include "verify_emoji_names.dm"
 #include "weird_food.dm"
