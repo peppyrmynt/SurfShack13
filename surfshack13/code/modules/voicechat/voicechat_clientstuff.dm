@@ -15,15 +15,63 @@
 		UnregisterSignal(C, COMSIG_TOPIC)
 		open_vc(C, href_list["origin"], href_list["external"])
 
-/datum/controller/subsystem/voicechat/proc/generate_userCode(client/C)
-	if(!C)
-		// CRASH("no client")
+/datum/controller/subsystem/voicechat/proc/generate_userCode()
+	do
+		. = copytext(md5("[world.realtime][rand()]"), -4)
+	while(. in userCode_mob_map)
+
+/**
+ * Starts a voicechat session that speaks for a mob, and tells node to expect it.
+ * If the mob has a client the session belongs to that client, and follows it to other mobs.
+ *
+ * Returns the sessionId the browser has to join with. It is a secret, whoever has it can speak for the mob.
+ * confirm_userCode is called once the browser has joined, disconnect ends the session.
+ */
+/datum/controller/subsystem/voicechat/proc/create_session(mob/M)
+	var/userCode = generate_userCode()
+	var/sessionId = md5("[world.time][rand()][world.realtime][rand(0,9999)][M.lastKnownIP][M.computer_id]")
+	link_mob(userCode, M)
+	if(M.client)
+		link_client(userCode, M.client)
+	send_json(alist(
+		cmd = "register",
+		userCode = userCode,
+		sessionId = sessionId
+	))
+	return sessionId
+
+/// The address browsers should connect to
+/datum/controller/subsystem/voicechat/proc/get_socket_address()
+	return "[world.internet_address]:[CONFIG_GET(number/port_voicechat)]"
+
+/datum/controller/subsystem/voicechat/proc/link_mob(userCode, mob/M)
+	disconnect(mob_userCode_map[M], from_byond = TRUE)
+	userCode_mob_map[userCode] = M
+	mob_userCode_map[M] = userCode
+	register_mob_signals(M)
+
+/datum/controller/subsystem/voicechat/proc/unlink_mob(userCode)
+	var/mob/M = userCode_mob_map[userCode]
+	userCode_mob_map.Remove(userCode)
+	if(!M)
 		return
-	. = copytext(md5("[C.computer_id][C.address][rand()]"),-4)
-	//ensure unique
-	while(. in userCode_client_map)
-		. = copytext(md5("[C.computer_id][C.address][rand()]"),-4)
-	return .
+	mob_userCode_map.Remove(M)
+	unregister_mob_signals(M)
+	M.toggle_voice_overlay(FALSE)
+
+/datum/controller/subsystem/voicechat/proc/link_client(userCode, client/C)
+	userCode_client_map[userCode] = C
+	client_userCode_map[C] = userCode
+	RegisterSignal(C, COMSIG_CLIENT_MOB_LOGIN, PROC_REF(on_client_changed_mob))
+	RegisterSignal(C, COMSIG_QDELETING, PROC_REF(on_client_leaving_game))
+
+/datum/controller/subsystem/voicechat/proc/unlink_client(userCode)
+	var/client/C = userCode_client_map[userCode]
+	userCode_client_map.Remove(userCode)
+	if(!C)
+		return
+	client_userCode_map.Remove(C)
+	UnregisterSignal(C, list(COMSIG_CLIENT_MOB_LOGIN, COMSIG_QDELETING))
 
 // Connects a client to voice chat via an external browser
 /datum/controller/subsystem/voicechat/proc/open_vc(client/C, origin, external)
@@ -33,12 +81,12 @@
 	var/existing_userCode = client_userCode_map[C]
 	if(existing_userCode)
 		disconnect(existing_userCode, from_byond = TRUE)
-	// Generate unique session and user codes
-	var/sessionId = md5("[world.time][rand()][world.realtime][rand(0,9999)][C.address][C.computer_id]")
-	var/userCode = generate_userCode(C)
+	var/sessionId = create_session(C.mob)
 	// "deliver" voicechat assets
 	C << browse_rsc('voicechat/node/public/voicechat.html')
 	C << browse_rsc('voicechat/node/public/voicechat.js')
+	C << browse_rsc('voicechat/node/public/voice_connection.js')
+	C << browse_rsc('voicechat/node/public/diagnostics.js')
 	C << browse_rsc('voicechat/node/public/style.css')
 	C << browse_rsc('voicechat/node/public/stopclown.png')
 	C << browse_rsc('voicechat/node/public/socketio.js')
@@ -46,47 +94,27 @@
 	C << browse_rsc('voicechat/node/public/fastclown.gif')
 
 	// opens voicechat
-	var/node_port = CONFIG_GET(number/port_voicechat)
-	var/web_link = "[origin]/voicechat.html?sessionId=[sessionId]&socket_address=[world.internet_address]:[node_port]"
+	var/web_link = "[origin]/voicechat.html?sessionId=[sessionId]&socket_address=[get_socket_address()]"
 	if(text2num(external))
 		C << browse("<html><h4>[web_link]</h4><p>Paste into a browser that supports webRTC (firefox is recommended).</p></html>", "window=voicechat_help")
 	else
 		C << link(web_link)
-
-	send_json(alist(
-		cmd = "register",
-		userCode = userCode,
-		sessionId = sessionId
-	))
-
-	// Link client to userCode
-	userCode_client_map[userCode] = C
-	client_userCode_map[C] = userCode
-	// Confirmation handled in confirm_usekrCode
+	// Confirmation handled in confirm_userCode
 
 
 // Confirms userCode when browser and mic access are granted
 /datum/controller/subsystem/voicechat/proc/confirm_userCode(userCode)
 	if(!userCode || (userCode in vc_clients))
 		return
-	var/client/C = userCode_client_map[userCode]
-	var/mob/M = C?.mob
+	var/mob/M = userCode_mob_map[userCode]
 	if(!M)
 		disconnect(userCode)
 		return
-	mob_client_map[M] = C
-
 	vc_clients += userCode
-	register_mob_signals(M)
 	check_mob_conditions(M)
-	RegisterSignal(C, COMSIG_QDELETING, PROC_REF(on_client_leaving_game))
 
-/// the big ugly.
 /datum/controller/subsystem/voicechat/proc/register_mob_signals(mob/M)
 	SIGNAL_HANDLER
-	// whenever client switches to a different mob, setup signals
-	RegisterSignal(M, COMSIG_MOB_LOGOUT, PROC_REF(on_mob_changed))
-
 	if(isliving(M))
 		RegisterSignals(M, list(\
 			SIGNAL_ADDTRAIT(TRAIT_KNOCKEDOUT),
@@ -105,21 +133,17 @@
 		RegisterSignal(M, COMSIG_LIVING_REVIVE, PROC_REF(on_mob_revive))
 
 
-/datum/controller/subsystem/voicechat/proc/on_mob_changed(mob/M)
-	var/client/C = mob_client_map[M]
-	var/mob/new_mob = C?.mob
-	if(!new_mob)
+/datum/controller/subsystem/voicechat/proc/on_client_changed_mob(client/C, mob/new_mob)
+	SIGNAL_HANDLER
+	var/userCode = client_userCode_map[C]
+	if(userCode_mob_map[userCode] == new_mob)
 		return
-
-	mob_client_map.Remove(M)
-	mob_client_map[new_mob] = C
-	unregister_mob_signals(M)
-
-	register_mob_signals(new_mob)
-	check_mob_conditions(new_mob)
+	unlink_mob(userCode)
+	link_mob(userCode, new_mob)
+	if(userCode in vc_clients)
+		check_mob_conditions(new_mob)
 
 /datum/controller/subsystem/voicechat/proc/unregister_mob_signals(mob/M)
-	UnregisterSignal(M, COMSIG_MOB_LOGOUT)
 	if(isliving(M))
 		UnregisterSignal(M, list(\
 			SIGNAL_ADDTRAIT(TRAIT_KNOCKEDOUT),
@@ -140,9 +164,8 @@
 	if(!M)
 		// CRASH("signal called without user {usr: [usr || "null"]}")
 		return
-	var/client/C = M.client
-	var/userCode = client_userCode_map[C]
-	if(!C || !userCode)
+	var/userCode = mob_userCode_map[M]
+	if(!userCode)
 		return
 	clear_userCode(userCode)
 
@@ -151,9 +174,8 @@
 	if(!M)
 		// CRASH("signal called without user {usr: [usr || "null"]}")
 		return
-	var/client/C = M.client
-	var/userCode = client_userCode_map[C]
-	if(!C || !userCode)
+	var/userCode = mob_userCode_map[M]
+	if(!userCode)
 		return
 	move_userCode_to_room(userCode, M.voice_chat_room)
 
@@ -168,9 +190,8 @@
 /datum/controller/subsystem/voicechat/proc/check_mob_conditions(mob/M)
 	if(!M)
 		return
-	var/client/C = M.client
-	var/userCode = client_userCode_map[C]
-	if(!C || !userCode)
+	var/userCode = mob_userCode_map[M]
+	if(!userCode)
 		return
 	var/room
 	// everyone goes to no prox to yell at each other at round end and round start.
@@ -200,21 +221,13 @@
 /datum/controller/subsystem/voicechat/proc/disconnect(userCode, from_byond = FALSE)
 	if(!userCode)
 		return
-	toggle_active(userCode, FALSE)
-	clear_userCode(userCode)
-
-	var/client/C = userCode_client_map[userCode]
-	// C is null if they already left the game, the userCode still has to go
-	userCode_client_map.Remove(userCode)
+	unlink_mob(userCode)
+	unlink_client(userCode)
+	var/room = userCode_room_map[userCode]
+	if(room)
+		current_rooms[room] -= userCode
 	userCode_room_map.Remove(userCode)
 	vc_clients -= userCode
-	if(C)
-		client_userCode_map.Remove(C)
-
-	var/mob/M = C?.mob
-
-	if(M)
-		unregister_mob_signals(M)
 
 	if(from_byond)
 		send_json(alist(cmd= "disconnect", userCode= userCode))
@@ -229,16 +242,9 @@
 /datum/controller/subsystem/voicechat/proc/toggle_active(userCode, is_active)
 	if(!userCode || isnull(is_active))
 		return
-	var/client/C = userCode_client_map[userCode]
-
-	if(!C || !C.mob)
+	var/mob/M = userCode_mob_map[userCode]
+	if(!M)
 		return
-	var/mob/M = C.mob
-	var/mob/old_mob = userCode_mob_map[userCode]
-	if(M != old_mob)
-		if(old_mob)
-			old_mob.toggle_voice_overlay(FALSE)
-		userCode_mob_map[userCode] = M
 	var/room = userCode_room_map[userCode]
 	//stat is used to ensure dead people dont have talking overlays
 	if(is_active && room && !M.stat)

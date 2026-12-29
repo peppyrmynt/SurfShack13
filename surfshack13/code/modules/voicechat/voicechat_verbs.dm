@@ -57,9 +57,8 @@
 			If your are still having issues, its most likely with microphone setup or rtc connections.
 			To verify the microphone is connected on the website, open the settings tabs and click test mic. If you can hear your
 			mic playback then its working fine.
-			To check if its an RTC connection issue, open your browser debugger console and check for connection failed errors.
-			If you confirmed its a connection failure, try messing with your firewall to open the correct ports (usually
-			3000).
+			For anything else, open <b>connection diagnostics</b> on the website and click <b>run tests</b>. It tells you what is blocked.
+			If you need help, click <b>copy report</b> and send that along.
 		</p>
 		<h4>Source</h4>
 		<p>

@@ -23,6 +23,42 @@ Byond does not start node itself. **SSvoicechat** triggers the TGS custom event 
 
 When node starts it tells the game, and the game answers with a ping. If `voicechat.log` contains `byond connected`, messages get through both ways. The **TGS Test Suite** workflow launches the game on a real TGS and checks for that line, then kills node and checks that it comes back. See [test_voicechat_tgs.sh](../tools/ci/test_voicechat_tgs.sh). It does not test browsers or audio.
 
+### test players
+
+The admin verb **Add Voicechat Test Players** (needs the debug permission) spawns up to 6 mobs around you and opens a page that runs them. Press start on the page, and they beep over voicechat. Join normally in another window to hear them, and walk around to check proximity. They follow the same rules as real players, so you can also mute, kill or move them. **Remove Voicechat Test Players** deletes them, closing their page does not.
+
+### connection problems
+
+The voicechat page has a **connection diagnostics** section, which opens by itself when something fails. It shows the connection to every player in range (direct or relay, ping, packets) and has tests for the microphone, the voicechat port and UDP. **copy report** gives players something to send you, without IP addresses. Failed player connections are also written to `voicechat.log`.
+
+Browsers don't tell pages why a connection failed, so blocked ports are detected by getting no answer. That can't tell apart a firewall on the player's side, one on the server's side and a wrong address.
+
+### TURN relay (coturn)
+
+Voicechat has no TURN server yet, but you can test one with the test players. Run coturn with a temporary login:
+
+```bash
+turnserver -n --lt-cred-mech --user=test:<password> --realm=voicechat --no-tls --no-dtls --min-port=49152 --max-port=49252
+```
+
+* open port 3478 (UDP and TCP) and UDP 49152-49252. Behind NAT, also add `--external-ip=<public ip>`
+* on the test players page, enter `turn:<server ip>:3478?transport=udp, turn:<server ip>:3478?transport=tcp` and the login, then **run tests**
+* tick **only connect through the relay** before pressing start to force the audio of the test players through it, including to you. Peers should then say `relay`
+* to only test coturn, open `voicechat/node/public/voicechat_test.html` straight from disk, without the game
+
+Stop this coturn afterwards, anyone with the login can send traffic through it.
+
+## web files
+
+| file in `node/public` | what it does |
+|---|---|
+| `voice_connection.js` | `VoiceConnection`, talks to the server and to other players. Knows nothing about the page |
+| `diagnostics.js` | explains failures, runs the tests, and the panel that shows them |
+| `voicechat.html`, `voicechat.js` | the page of players: microphone, volume, mute and settings |
+| `voicechat_test.html`, `voicechat_test.js` | the page of the test players |
+
+Files are sent to players with `browse_rsc`, so new ones also have to be added in `open_vc`.
+
 ## building
 
 ### linux
@@ -43,7 +79,7 @@ On TGS, [PreCompile.sh](../tools/tgs_scripts/PreCompile.sh) builds the library a
 
     * to talk to node from byond I use [unix sockets](https://en.wikipedia.org/wiki/Unix_domain_socket) and so we make a simple library to send stuff through an existing socket from byond.
     * the only thing stopping me from making this crossplatform, is that I couldnt figure out how to make socket DLL for windows.
-3. install the **node dependencies**. Node handles signaling and TURN
+3. install the **node dependencies**. Node only handles signaling
 
     ```bash
     (cd voicechat/node && npm install)

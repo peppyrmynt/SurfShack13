@@ -4,7 +4,6 @@ const { once } = require('events');
 const { startWebSocketServer, disconnectAllClients } = require('./client/websocketServer.js');
 const { startByondServer } = require('./byond/ByondServer.js');
 const { sendJSON } = require('./byond/ByondCommunication.js');
-const {startTurnServer} = require('./turn.js')
 const argv = minimist(process.argv.slice(2));
 const byondPort = argv['byond-port']
 const nodePort = argv['node-port']
@@ -17,7 +16,6 @@ const shutdown_function = () => {
     if (shuttingDown) return;
     shuttingDown = true;
     disconnectAllClients(io);
-    turnServer.stop()
     io.close(() => {
         httpserver.close(() => {
             ByondServer.close(() => {
@@ -65,7 +63,6 @@ monitorParentProcess(shutdown_function);
 // Start servers
 const { io, httpserver } = startWebSocketServer(byondPort, nodePort);
 const ByondServer = startByondServer(byondPort, io);
-const turnServer = startTurnServer()
 
 // Tell byond once both servers accept connections. If either can't, this throws and we exit with an error.
 Promise.all([once(httpserver, 'listening'), once(ByondServer, 'listening')])

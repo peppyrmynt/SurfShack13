@@ -1,6 +1,5 @@
 const { sessionIdToUserCode, userCodeToSocketId, socketIdToUserCode} = require('../state');
 const { sendJSON } = require('../byond/ByondCommunication');
-const { createCredential, revokeCredential} = require('../turn')
 function createConnectionHandler(byondPort, io) {
     return function handleConnection(socket) {
         console.log('A user connected:', socket.id);
@@ -26,15 +25,12 @@ function createConnectionHandler(byondPort, io) {
             if (userCode) {
                 // Clear the timer on successful auth
                 clearTimeout(authTimer);
-                // create turn crediential
-                createCredential(sessionId);
                 // Avoid re-associating if already set (edge case for multiple 'join' emits)
                 if (!socket.userCode) {
                     userCodeToSocketId.set(userCode, socket.id);
                     socketIdToUserCode.set(socket.id, userCode);
                     sessionIdToUserCode.delete(sessionId);
                     socket.userCode = userCode;
-                    socket.sessionId = sessionId;
                     console.log(`Associated userCode ${userCode} with socket ${socket.id}`);
                     socket.emit('update', { type: 'status', data: 'Connected successfully' });
                     // sendJSON({ 'registered': userCode }, byondPort);
@@ -43,7 +39,6 @@ function createConnectionHandler(byondPort, io) {
                 console.log('Invalid sessionId', sessionId);
                 socket.emit('update', { type: 'status', data: 'Disconnected: bad sessionId. make sure you use the verb to connect as you need a new link each time.' });
                 socket.disconnect();
-                revokeCredential(sessionId);
             }
         });
         on('mic_access_granted', () => {
@@ -61,7 +56,6 @@ function createConnectionHandler(byondPort, io) {
             socket.emit('update', { type: 'status', data: 'Disconnecting...'});
             socket.disconnect();
             console.log('User disconnected:', socket.id);
-            if (socket.sessionId) revokeCredential(socket.sessionId);
         });
 
         on('offer', (data) => {
@@ -92,7 +86,7 @@ function createConnectionHandler(byondPort, io) {
         });
         on('ice_failed', (event) => {
             const userCode = socketIdToUserCode.get(socket.id);
-            console.log(event)
+            console.log('peer connection failed', { userCode, peer: event.peer, reason: event.reason });
             if(userCode) sendJSON({ 'ice_failed': userCode}, byondPort);
         }),
         on('voice_activity', (data) => {

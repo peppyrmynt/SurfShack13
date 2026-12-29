@@ -5,6 +5,8 @@
     <title>Voice Chat</title>
     <link rel="stylesheet" href="style.css">
     <script src="socketio.js"></script>
+    <script src="diagnostics.js" defer></script>
+    <script src="voice_connection.js" defer></script>
     <script src="voicechat.js" defer></script>
     <link rel="prefetch" as="image" href="stopclown.png">
     <link rel="prefetch" as="image" href="fastclown.gif">
@@ -44,6 +46,9 @@
             <div id="mic_test_visual_indicator"></div>
         </div>
     </div>
+
+    <!-- Filled by diagnostics.js -->
+    <details id="diagnostics"><summary>connection diagnostics</summary></details>
 
     <!-- Tooltip Display -->
     <div id="tooltip_box" class="tooltip" data-tip="mouse over something for a tooltip:">

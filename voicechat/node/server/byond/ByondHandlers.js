@@ -69,14 +69,13 @@ function handleRequest(data, byondPort, io) {
                 }
                 console.log(`userCode ${data['userCode']} disconnected from byond, cleaning up...`)
 
+                // The browser may not have joined yet, its link must stop working then
+                for (const [sessionId, userCode] of sessionIdToUserCode) {
+                    if (userCode === data['userCode']) sessionIdToUserCode.delete(sessionId);
+                }
                 const socketId = userCodeToSocketId.get(data['userCode']);
                 const socket = io.sockets.sockets.get(socketId)
-                if (!socketId || !socket) {
-                    const errorMsg = "socket not found";
-                    console.log(`error: ${errorMsg}`);
-                    sendJSON({ error: errorMsg, data: data }, byondPort);
-                    return;
-                }
+                if (!socketId || !socket) return;
                 socket.emit('update', { type: 'status', data: 'Disconnected: Byond Client changed'});
                 socket.disconnect();
                 userCodeToSocketId.delete(data['userCode']);

@@ -5,11 +5,10 @@ const VAD_DEBOUNCE_TIME = 200; // ms
 const GAIN_SCALE_FACTOR = 50; // Slider 0-100 maps to gain 0-2
 
 // Global State
-let socket;
+let connection;
+let diagnosticsPanel;
 let localStream = null;
-let peerConnections = new Map();
 let audioElements = new Map();
-let audioSenders = new Map();
 let distances = new Map();
 let mutedUsers = new Map();
 let gainNode = null;
@@ -28,21 +27,12 @@ let delayNode = null;
 let volumeThreshold = DEFAULT_VOLUME_THRESHOLD;
 let sinkId = null; // Output device ID
 let darkMode = true;
+let micError = ''; // why there is no microphone, if there isn't
 
 // Extract sessionId from URL
 const urlParams = new URLSearchParams(window.location.search);
 const sessionId = urlParams.get('sessionId');
 const socket_address = urlParams.get('socket_address');
-
-const ICE_SERVERS = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: `turn:${window.location.hostname}:3478`,
-        credential: sessionId,
-        username: sessionId,
-    }
-]
 
 function toggleDarkMode() {
 	darkMode = !darkMode;
@@ -115,7 +105,7 @@ async function handleInputChange(event) {
 
     setupGainNode(localStream);
     setupVoiceActivityDetection();
-    updateAudioSenders();
+    connection.setStream(localStream);
 
     if (isMicTesting) {
         stopMicTestPlayback();
@@ -137,11 +127,17 @@ async function getMic() {
         await populateDevices();
         setupGainNode(localStream);
         setupVoiceActivityDetection();
-        socket.emit('mic_access_granted');
+        connection.setStream(localStream);
+        if (micError) updateStatus('Connected successfully');
+        micError = '';
     } catch (err) {
-        console.error('Failed to get microphone access:', err);
+        micError = Diagnostics.explainMicError(err);
+        diagnosticsPanel.log(micError, 'bad');
+        // not being connected is the bigger problem
+        if (connection.connected) updateStatus(micError);
     }
 }
+
 // Gain and Volume Control
 function setupGainNode(stream) {
     const audioTrack = stream.getAudioTracks()[0];
@@ -261,18 +257,14 @@ function setupVoiceActivityDetection() {
 function handleVoiceActivityChange(active) {
     const voiceStatus = document.getElementById('voice_activity_status');
     voiceStatus.classList = active ? 'active' : '';
-    socket.emit('voice_activity', { active });
+    connection.sendVoiceActivity(active);
     updateAudioSenders();
 }
 
 // Mute/Deafen Controls
 function updateAudioSenders() {
     if (!localStream) return;
-    const shouldSend = !isManuallyMuted && !isDeafened && isVoiceActive;
-    const track = shouldSend ? localStream.getAudioTracks()[0] : null;
-    audioSenders.forEach(sender => {
-        sender.replaceTrack(track);
-    });
+    connection.transmit(!isManuallyMuted && !isDeafened && isVoiceActive);
 }
 
 function toggleMute(forceMute = false) {
@@ -346,179 +338,64 @@ function toggleMicTest() {
     }
 }
 
-// Peer Connection Management
-function createPeerConnection(userCode, sendOffer) {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-    peerConnections.set(userCode, pc);
-
+// Playing the audio of others
+function playPeer(userCode, stream) {
     const audio = document.createElement('audio');
     audio.autoplay = true;
     if (sinkId) audio.setSinkId(sinkId);
     audio.muted = isDeafened;
-    audio.volume = document.getElementById('volume_slider').value;
+    audio.srcObject = stream;
     document.body.appendChild(audio);
     audioElements.set(userCode, audio);
-
-    if (localStream) {
-        const track = localStream.getAudioTracks()[0];
-        const sender = pc.addTrack(track, localStream);
-        audioSenders.set(userCode, sender);
-        updateAudioSenders(); // Apply current state
-    }
-
-    let iceCandidates = [];
-
-    pc.onicecandidate = (event) => {
-        if (event.candidate) {
-            iceCandidates.push(event.candidate);
-            socket.emit('ice-candidate', { to: userCode, candidate: event.candidate });
-        }
-    };
-    pc.oniceconnectionstatechange = () => {
-        const state = pc.iceConnectionState;
-        if (state === 'failed') {
-            socket.emit('ice_failed')
-            updateStatus('a peer connection failed, view console error for more info')
-        }
-    };
-    pc.ontrack = (event) => {
-        audio.srcObject = event.streams[0];
-    };
-
-    if (sendOffer) {
-        pc.createOffer()
-            .then(offer => pc.setLocalDescription(offer))
-            .then(() => socket.emit('offer', { to: userCode, offer: pc.localDescription }))
-            .catch(err => {
-                console.error('Failed to create offer:', err);
-                // updateStatus(`Failed to create WebRTC offer for ${userCode}: ${err.message}. Check microphone permissions, browser compatibility, or network stability.`);
-            });
-    }
-
-    return pc;
+    updateVolumes();
+    audio.play().catch((err) => {
+        if (err.name !== 'NotAllowedError') return; // it was just removed again
+        diagnosticsPanel.log('The browser blocked sound until you click the page', 'bad');
+        updateStatus('Click anywhere on this page to hear others');
+        document.addEventListener('click', () => {
+            audioElements.forEach((element) => element.play().catch(() => {}));
+            updateStatus('Connected successfully');
+        }, { once: true });
+    });
 }
 
-addEventListener("icecandidateerror", (event) => {
-    updateStatus('peer connection failed, view console for details')
-    socket.emit('ice_failed', {event})
- })
-
-function removePeer(userCode) {
-    const pc = peerConnections.get(userCode);
-    if (pc) {
-        pc.close();
-        peerConnections.delete(userCode);
-    }
-    const audio = audioElements.get(userCode);
-    if (audio) {
-        audio.remove();
-        audioElements.delete(userCode);
-    }
-    audioSenders.delete(userCode);
-    distances.delete(userCode);
+function stopPeer(userCode) {
+    audioElements.get(userCode)?.remove();
+    audioElements.delete(userCode);
 }
 
-// Socket Event Handlers
-function setupSocketHandlers() {
-    socket.on('update', (update) => {
-        if (update.type === 'status') {
-            updateStatus(update.data);
+// What the connection tells us
+function setupConnectionHandlers() {
+    const on = (name, handler) => connection.addEventListener(name, (event) => handler(event.detail));
+
+    on('status', ({ message }) => {
+        updateStatus(message === 'Connected successfully' && micError ? micError : message);
+    });
+    on('unreachable', ({ reason }) => updateStatus(`${reason}. Retrying...`));
+    on('peers', (peers) => {
+        distances = peers;
+        updateVolumes();
+        toggleRoomStatus(peers.size > 0);
+    });
+    on('track', ({ userCode, stream }) => playPeer(userCode, stream));
+    on('peer_removed', ({ userCode }) => stopPeer(userCode));
+    on('peer_failed', ({ userCode, reason }) => updateStatus(`Can't connect to ${userCode}: ${reason}`));
+    on('closed', ({ reason }) => {
+        toggleRoomStatus(false);
+        if (localStream) localStream.getTracks().forEach(track => track.stop());
+        // the server already said why if it disconnected us
+        if (reason !== 'io server disconnect') {
+            updateStatus(`Lost the connection to the server (${reason}). Join again from the game`);
         }
     });
-
-    socket.on('loc', (data) => {
-        if (data.none === 1) {
-            Array.from(peerConnections.keys()).forEach(removePeer);
-            toggleRoomStatus(false);
-        } else {
-            const peers = data['peers']
-            const myUserCode = data['own']
-            const newUserCodes = new Set(Object.keys(peers));
-            const currentUserCodes = new Set(peerConnections.keys());
-
-            const added = [...newUserCodes].filter(code => !currentUserCodes.has(code));
-            const removed = [...currentUserCodes].filter(code => !newUserCodes.has(code));
-
-            removed.forEach(removePeer);
-
-            added.forEach(code => {
-                const sendOffer = myUserCode < code;
-                createPeerConnection(code, sendOffer);
-            });
-
-            distances = new Map(Object.entries(peers));
+    on('command', ({ name, data }) => {
+        if (name === 'mute_mic') toggleMute(true);
+        else if (name === 'deafen') toggleDeafen(true);
+        else if (name === 'mute_usercode' && data.userCode) {
+            mutedUsers.set(data.userCode, data.mute);
             updateVolumes();
-            toggleRoomStatus(peerConnections.size > 0);
         }
     });
-
-    socket.on('offer', (data) => {
-        const { from, offer } = data;
-        const pc = peerConnections.get(from) || createPeerConnection(from, false);
-        pc.setRemoteDescription(new RTCSessionDescription(offer))
-            .then(() => pc.createAnswer())
-            .then(answer => pc.setLocalDescription(answer))
-            .then(() => socket.emit('answer', { to: from, answer: pc.localDescription }))
-            .catch(err => console.error('Error handling offer:', err));
-    });
-
-    socket.on('answer', (data) => {
-        const { from, answer } = data;
-        const pc = peerConnections.get(from);
-        if (pc) {
-            pc.setRemoteDescription(new RTCSessionDescription(answer))
-                .catch(err => console.error('Error setting remote description:', err));
-        }
-    });
-
-    socket.on('ice-candidate', (data) => {
-        const { from, candidate } = data;
-        const pc = peerConnections.get(from);
-        if (pc) {
-            pc.addIceCandidate(new RTCIceCandidate(candidate))
-                .catch(err => console.error('Error adding ICE candidate:', err));
-        }
-    });
-
-    socket.on('server-shutdown', () => {
-        cleanupConnections();
-        updateStatus('Server shutting down. Connection closed.');
-        toggleRoomStatus(false);
-    });
-
-    socket.on('disconnect', (reason) => {
-        cleanupConnections();
-        toggleRoomStatus(false);
-    });
-
-    socket.on('mute_mic', () => {
-        toggleMute(true);
-    });
-
-    socket.on('deafen', () => {
-        toggleDeafen(true);
-    });
-
-    // socket.emit('mute_usercode', {userCode: userCodeMuting, mute: muting})
-    socket.on('mute_usercode', (data) => {
-        const userCode = data['userCode']
-        if(!userCode) return;
-        const mute = data['mute']
-        mutedUsers.set(userCode, mute)
-        updateVolumes()
-    })
-}
-
-function cleanupConnections() {
-    peerConnections.forEach(pc => pc.close());
-    peerConnections.clear();
-    audioElements.forEach(audio => audio.remove());
-    audioElements.clear();
-    audioSenders.clear();
-    distances.clear();
-    if (localStream) {
-        localStream.getTracks().forEach(track => track.stop());
-    }
 }
 
 // UI Event Listeners
@@ -557,7 +434,6 @@ function setupUIListeners() {
         if (localStream) {
             localStream.getTracks().forEach(track => track.stop());
         }
-        cleanupConnections();
     });
 }
 
@@ -569,10 +445,19 @@ function toggleSettings() {
 
 // Initialization
 async function init() {
-    socket = io(socket_address, { rejectUnauthorized: false });
-    socket.emit('join', { sessionId: sessionId });
-    setupSocketHandlers();
+    diagnosticsPanel = new DiagnosticsPanel(document.getElementById('diagnostics'), {
+        address: socket_address,
+        getIceServers: () => VoiceConnection.ICE_SERVERS,
+    });
+    if (!sessionId || !socket_address) {
+        updateStatus('Not opened from the game, only the diagnostics below work');
+        return;
+    }
+    connection = new VoiceConnection({ address: socket_address, sessionId });
+    diagnosticsPanel.watch(connection);
+    setupConnectionHandlers();
     setupUIListeners();
+    connection.connect();
     await getMic();
 }
 

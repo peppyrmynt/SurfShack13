@@ -10,7 +10,10 @@ SUBSYSTEM_DEF(voicechat)
 	runlevels = RUNLEVEL_GAME|RUNLEVEL_POSTGAME
 	//userCodes associated thats been fully confirmed - browser paired and mic perms on
 	var/list/vc_clients = list()
-	//userCode to clientRef
+	// Every session has a userCode and the mob it speaks for, see create_session
+	var/list/userCode_mob_map = alist()
+	var/list/mob_userCode_map = alist()
+	// Sessions of players also have a client, which can switch to another mob
 	var/list/userCode_client_map = alist()
 	var/list/client_userCode_map = alist()
 	//change with add_rooms and remove_rooms.
@@ -18,10 +21,6 @@ SUBSYSTEM_DEF(voicechat)
 	var/list/room_has_proximity = alist()
 	// usercode to room
 	var/list/userCode_room_map = alist()
-	// usercode to mob, only really used for the overlays
-	var/list/userCode_mob_map = alist()
-	// mob to client map, needed for tracking switched mobs
-	var/list/mob_client_map = alist()
 	// SS_INIT_NO_NEED still sets initialized to true, so we use this instead
 	var/actually_initialized = FALSE
 
@@ -97,7 +96,7 @@ SUBSYSTEM_DEF(voicechat)
 
 /datum/controller/subsystem/voicechat/proc/on_node_start()
 	// node lost its sessions if it was restarted after a crash, so these can't be connected anymore
-	for(var/userCode in userCode_client_map)
+	for(var/userCode in userCode_mob_map)
 		disconnect(userCode)
 	send_json(alist(cmd = "ping", message = "byond connected", time = world.timeofday))
 
@@ -150,22 +149,15 @@ SUBSYSTEM_DEF(voicechat)
 	// message_admins("move to room worked {room: [userCode_room_map[userCode] || "null"]}")
 
 
-/datum/controller/subsystem/voicechat/proc/link_userCode_client(userCode, client)
-	if(!client|| !userCode)
-		// CRASH("{userCode: [userCode || "null"], client: [client  || "null"]}")
-		return
-	userCode_client_map[userCode] = client
-	client_userCode_map[client] = userCode
-
 // faster the better
 /datum/controller/subsystem/voicechat/proc/send_locations()
 	var/list/packet = list(cmd = "loc")
 	var/locs_sent = 0
 
 	for(var/userCode in vc_clients)
-		var/client/C = userCode_client_map[userCode]
+		var/mob/M = userCode_mob_map[userCode]
 		var/room =  userCode_room_map[userCode]
-		if(!room || !C)
+		if(!room || !M)
 			continue
 		if(room == ROOM_NONE)
 			// send them alone in a room, otherwise node never tells their browser to drop its peers
@@ -174,11 +166,10 @@ SUBSYSTEM_DEF(voicechat)
 			packet[room_alone][userCode] = list(1, 1)
 			locs_sent++
 			continue
-		var/mob/M = C.mob
-		if(!M)
-			continue
 		if(room_has_proximity[room])
 			var/turf/T = get_turf(M)
+			if(!T)
+				continue
 			var/localroom = "[T.z]_[room]"
 			if(!packet[localroom])
 				packet[localroom] = list()

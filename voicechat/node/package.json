@@ -11,7 +11,6 @@
   "description": "",
   "dependencies": {
     "minimist": "^1.2.8",
-    "node-turn": "^0.0.6",
     "socket.io": "^4.8.1"
   }
 }

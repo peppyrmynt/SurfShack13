@@ -6648,6 +6648,7 @@
 #include "surfshack13\code\modules\voicechat\voicechat_clientstuff.dm"
 #include "surfshack13\code\modules\voicechat\voicechat_overlay.dm"
 #include "surfshack13\code\modules\voicechat\voicechat_routes.dm"
+#include "surfshack13\code\modules\voicechat\voicechat_test_players.dm"
 #include "surfshack13\code\modules\voicechat\voicechat_verbs.dm"
 #include "surfshack13\code\modules\wikishit\xenobio_manual.dm"
 #include "surfshack13\code\objects\decals\wizcrayon_decals.dm"
