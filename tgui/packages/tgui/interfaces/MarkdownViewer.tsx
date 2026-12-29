@@ -27,7 +27,7 @@ type MarkdownRendererProps = {
 };
 
 export const MarkdownRenderer = (props: MarkdownRendererProps) => {
-  let { content, sanitize } = props;
+  let { content, sanitize = true } = props;
 
   content = marked(content);
   if (sanitize) {
@@ -36,8 +36,4 @@ export const MarkdownRenderer = (props: MarkdownRendererProps) => {
 
   // eslint-disable-next-line react/no-danger
   return <div dangerouslySetInnerHTML={{ __html: content }} />;
-};
-
-MarkdownRenderer.defaultProps = {
-  sanitize: true,
 };
