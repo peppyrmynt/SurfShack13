@@ -56,7 +56,7 @@ fi
 # coturn relays voicechat for players who can't connect directly
 install_coturn() {
 	${has_sudo:+sudo} apt-get update && ${has_sudo:+sudo} apt-get install -y coturn || return 1
-	# Debian starts it right away, and until it is configured anyone can send traffic through it
+	# Voicechat.sh runs its own. Debian also starts one right away, which anyone can send traffic through until it is configured
 	if [ -d /run/systemd/system ]; then
 		${has_sudo:+sudo} systemctl disable --now coturn
 	fi

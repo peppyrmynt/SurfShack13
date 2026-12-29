@@ -54,7 +54,7 @@ SUBSYSTEM_DEF(voicechat)
 	return
 
 
-/// Has TGS start node, replacing it if it is already running.
+/// Has TGS start node and coturn, replacing them if they are already running.
 /datum/controller/subsystem/voicechat/proc/start_node()
 	var/byond_port = world.port
 	var/node_port = CONFIG_GET(number/port_voicechat)
@@ -63,7 +63,9 @@ SUBSYSTEM_DEF(voicechat)
 		message_admins("missing variable {byond_port:[byond_port], node_port:[node_port], pid:[pid]}")
 		return FALSE
 
-	var/list/parameters = list("start", byond_port, node_port, num2text(pid, 8))
+	var/list/parameters = list("start", byond_port, node_port, num2text(pid, 8), CONFIG_GET(number/port_voicechat_turn))
+	if(world.internet_address)
+		parameters += world.internet_address // for coturn, which can't tell if it is behind NAT
 	if(!world.TgsAvailable())
 		var/msg = "Voicechat can't be started without TGS. Start it by hand from the game directory: tools/tgs_scripts/Voicechat.sh . [parameters.Join(" ")]"
 		log_world(msg)

@@ -1,4 +1,5 @@
 const { userCodeToSocketId } = require('./state');
+const { createLogin } = require('./turn');
 
 const prevPackets = new Map();
 
@@ -67,7 +68,8 @@ const handleLocationPacket = (packet, io) => {
                 const newStr = normalizeStringify(out_packet);
                 const prevStr = prevPackets.get(userCode);
                 if (newStr !== prevStr) {
-                    socket.emit('loc', out_packet);
+                    // with a login for the relay, for if there is someone new to connect to
+                    socket.emit('loc', { ...out_packet, turn: createLogin(userCode) });
                     prevPackets.set(userCode, newStr);
                 }
             } else {

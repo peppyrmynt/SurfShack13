@@ -4,6 +4,7 @@ const { once } = require('events');
 const { startWebSocketServer, disconnectAllClients } = require('./client/websocketServer.js');
 const { startByondServer } = require('./byond/ByondServer.js');
 const { sendJSON } = require('./byond/ByondCommunication.js');
+const { startTurn } = require('./turn.js');
 const argv = minimist(process.argv.slice(2));
 const byondPort = argv['byond-port']
 const nodePort = argv['node-port']
@@ -59,6 +60,9 @@ function monitorParentProcess(shutdown_function) {
 
 
 monitorParentProcess(shutdown_function);
+
+// Voicechat.sh only passes this if coturn is installed
+if (argv['turn-port']) startTurn(argv['turn-port'], process.env.TURN_SECRET);
 
 // Start servers
 const { io, httpserver } = startWebSocketServer(byondPort, nodePort);

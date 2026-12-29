@@ -431,7 +431,7 @@ function toggleSettings() {
 async function init() {
     diagnosticsPanel = new DiagnosticsPanel(document.getElementById('diagnostics'), {
         address: socket_address,
-        getIceServers: () => VoiceConnection.ICE_SERVERS,
+        getIceServers: () => (connection?.connected ? connection.getIceServers() : VoiceConnection.ICE_SERVERS),
     });
     if (!sessionId || !socket_address) {
         updateStatus('Not opened from the game, only the diagnostics below work');

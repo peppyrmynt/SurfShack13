@@ -4,18 +4,9 @@ const BEEP_LENGTH = 500; // ms, followed by as much silence
 const params = new URLSearchParams(window.location.search);
 const address = params.get('socket_address');
 const sessions = (params.get('sessions') || '').split(',').filter(Boolean);
-const relayForm = document.getElementById('relay');
+const relayOnly = document.getElementById('relay_only');
 const startButton = document.getElementById('start');
-
-function getRtcConfig() {
-    const { urls, username, credential, only } = relayForm.elements;
-    const turnUrls = urls.value.split(',').map((url) => url.trim()).filter(Boolean);
-    const iceServers = [...VoiceConnection.ICE_SERVERS];
-    if (turnUrls.length) {
-        iceServers.push({ urls: turnUrls, username: username.value, credential: credential.value });
-    }
-    return { iceServers, iceTransportPolicy: only.checked ? 'relay' : 'all' };
-}
+let connections = [];
 
 function createTone(audioContext, frequency) {
     const oscillator = new OscillatorNode(audioContext, { frequency });
@@ -28,8 +19,8 @@ function createTone(audioContext, frequency) {
 
 function startPlayers() {
     const audioContext = new AudioContext();
-    const rtcConfig = getRtcConfig();
-    const connections = sessions.map((sessionId, index) => {
+    const rtcConfig = { iceTransportPolicy: relayOnly.checked ? 'relay' : 'all' };
+    connections = sessions.map((sessionId, index) => {
         const connection = new VoiceConnection({ address, sessionId, rtcConfig });
         panel.watch(connection, `player ${index + 1}`);
         connection.connect();
@@ -50,9 +41,9 @@ function startPlayers() {
 
 const panel = new DiagnosticsPanel(document.getElementById('diagnostics'), {
     address,
-    getIceServers: () => getRtcConfig().iceServers,
+    // the relay can only be tested once the players are started, as only they get logins
+    getIceServers: () => (connections[0]?.connected ? connections[0].getIceServers() : VoiceConnection.ICE_SERVERS),
 });
-relayForm.addEventListener('submit', (event) => event.preventDefault());
 startButton.disabled = !sessions.length;
 startButton.textContent = sessions.length ? `start ${sessions.length} test players` : 'not opened from the game, only the tests below work';
 startButton.addEventListener('click', () => {

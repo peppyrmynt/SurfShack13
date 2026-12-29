@@ -259,6 +259,7 @@ __*__
 # runtime files of Voicechat.sh when started by hand
 /voicechat.pid*
 /voicechat.log*
+/voicechat_turn.*
 
 # Node.js-specific
 node_modules/

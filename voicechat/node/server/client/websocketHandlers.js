@@ -1,12 +1,13 @@
 const { sessionIdToUserCode, userCodeToSocketId, socketIdToUserCode} = require('../state');
 const { sendJSON } = require('../byond/ByondCommunication');
+const { createLogin } = require('../turn');
 function createConnectionHandler(byondPort, io) {
     return function handleConnection(socket) {
         console.log('A user connected:', socket.id);
 
-        const on = (event, handler) => socket.on(event, (data) => {
+        const on = (event, handler) => socket.on(event, (data, reply) => {
             try {
-                handler(data ?? {});
+                handler(data ?? {}, reply);
             } catch (err) {
                 console.error(`Error handling ${event} from ${socket.id}:`, err);
             }
@@ -83,6 +84,10 @@ function createConnectionHandler(byondPort, io) {
             if (targetSocketId && socket_sending) {
                 socket_sending.emit('ice-candidate', { from: socket.userCode, candidate });
             }
+        });
+        // The browser asks for these to test the relay, the ones for connections come with 'loc'
+        on('turn_login', (data, reply) => {
+            if (socket.userCode) reply(createLogin(socket.userCode));
         });
         on('ice_failed', (event) => {
             const userCode = socketIdToUserCode.get(socket.id);

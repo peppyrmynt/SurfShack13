@@ -14,14 +14,13 @@ class VoiceConnection extends EventTarget {
     static ICE_SERVERS = [{
         urls: [
             'stun:stun.l.google.com:19302',
-            'stun:stun1.l.google.com:19302',
             'stun:stun.cloudflare.com:3478', // in case Google is blocked or down
         ],
     }];
     static NO_ANSWER_TIMEOUT = 10000; // ms
 
-    /** stream is the audio to send, see transmit. rtcConfig is passed to RTCPeerConnection */
-    constructor({ address, sessionId, rtcConfig = { iceServers: VoiceConnection.ICE_SERVERS } }) {
+    /** rtcConfig has extra options for RTCPeerConnection */
+    constructor({ address, sessionId, rtcConfig = {} }) {
         super();
         this.address = address;
         this.sessionId = sessionId;
@@ -30,6 +29,7 @@ class VoiceConnection extends EventTarget {
         this.transmitting = false;
         this.peers = new Map(); // userCode to { pc, sender }
         this.socket = null;
+        this.turnLogin = null; // for the relay, expires soon after we get it
     }
 
     get connected() {
@@ -58,6 +58,21 @@ class VoiceConnection extends EventTarget {
     /** Shows or hides the talking overlay in game */
     sendVoiceActivity(active) {
         this.socket.emit('voice_activity', { active });
+    }
+
+    /** The servers used to connect to others, with a new login for the TURN relay if there is one */
+    async getIceServers() {
+        this.turnLogin = await this.socket.timeout(5000).emitWithAck('turn_login', {}).catch(() => null);
+        return this.#iceServers();
+    }
+
+    // The relay runs on the same machine as the voicechat server
+    #iceServers() {
+        if (!this.turnLogin) return VoiceConnection.ICE_SERVERS;
+        const { port, username, credential } = this.turnLogin;
+        const relay = `turn:${new URL(`http://${this.address}`).hostname}:${port}`;
+        const urls = [`${relay}?transport=udp`, `${relay}?transport=tcp`];
+        return [...VoiceConnection.ICE_SERVERS, { urls, username, credential }];
     }
 
     #dispatch(name, detail) {
@@ -91,7 +106,9 @@ class VoiceConnection extends EventTarget {
             socket.on(name, (data) => this.#dispatch('command', { name, data }));
         }
 
-        socket.on('loc', ({ peers = {}, own }) => {
+        // turn is a login for the relay, if the server has one
+        socket.on('loc', ({ peers = {}, own, turn = null }) => {
+            this.turnLogin = turn;
             for (const userCode of [...this.peers.keys()]) {
                 if (!(userCode in peers)) this.#removePeer(userCode);
             }
@@ -127,7 +144,7 @@ class VoiceConnection extends EventTarget {
     }
 
     #addPeer(userCode) {
-        const pc = new RTCPeerConnection(this.rtcConfig);
+        const pc = new RTCPeerConnection({ iceServers: this.#iceServers(), ...this.rtcConfig });
         const peer = { pc, sender: null };
         this.peers.set(userCode, peer);
         if (this.stream) {

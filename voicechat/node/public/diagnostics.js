@@ -85,9 +85,9 @@ const Diagnostics = (() => {
             return 'even the TURN relay did not work. Check the UDP relay port range in the firewall of the server';
         }
         if (!localTypes.has('srflx') && !remoteTypes.has('srflx')) {
-            return 'neither side could find its public address, so UDP is probably blocked by a firewall. This needs a TURN relay';
+            return 'neither side could find its public address, so UDP is probably blocked by a firewall. The TURN relay could not be reached either';
         }
-        return 'a direct connection was blocked by a firewall or strict NAT on either side. This needs a TURN relay';
+        return 'a direct connection was blocked by a firewall or strict NAT on either side, and the TURN relay could not be reached';
     }
 
     // --- Tests
@@ -151,14 +151,13 @@ const Diagnostics = (() => {
         }
     }
 
-    /** Tests everything voicechat needs. Calls onResult with { level, name, message } for each, level is good, bad or info */
-    async function runTests(address, iceServers, onResult) {
+    /** Tests everything voicechat needs. getIceServers is called for every relay test, as TURN logins expire quickly. Calls onResult with { level, name, message } for each, level is good, bad or info */
+    async function runTests(address, getIceServers, onResult) {
         const add = (level, name, message) => onResult({ level, name, message });
         const urlsOf = (server) => [server.urls].flat();
-        const stunUrls = iceServers.flatMap(urlsOf).filter((url) => url.startsWith('stun'));
-        const turnServers = iceServers.flatMap((server) => urlsOf(server)
-            .filter((url) => url.startsWith('turn'))
-            .map((url) => ({ ...server, urls: url })));
+        const urls = (await getIceServers()).flatMap(urlsOf);
+        const stunUrls = urls.filter((url) => url.startsWith('stun'));
+        const turnUrls = urls.filter((url) => url.startsWith('turn'));
 
         if (!window.isSecureContext) {
             add('bad', 'Browser', 'This page is not on localhost, so the browser will not allow the microphone');
@@ -192,7 +191,16 @@ const Diagnostics = (() => {
             ? 'Works, direct connections are possible'
             : 'Could not find your public address. UDP is probably blocked by a firewall or VPN, so you need a TURN relay');
 
-        for (const server of turnServers) {
+        if (!turnUrls.length) {
+            add('info', 'TURN relay', address ? 'Not tested. The voicechat server has none, or this page is not connected to it' : 'Skipped, this page was not opened from the game');
+        }
+        for (const url of turnUrls) {
+            const login = (await getIceServers()).find((server) => urlsOf(server).includes(url));
+            if (!login) {
+                add('bad', url, 'Lost the connection to the voicechat server, so there is no login to test it with');
+                continue;
+            }
+            const server = { ...login, urls: url };
             const { found, error } = await gather(server, 'relay');
             if (!found) {
                 add('bad', server.urls, explainTurnError(error));
@@ -211,7 +219,7 @@ const Diagnostics = (() => {
 class DiagnosticsPanel {
     static MAX_EVENTS = 200;
 
-    /** getIceServers is called for each test run */
+    /** getIceServers may return a promise, see runTests */
     constructor(root, { address, getIceServers }) {
         this.root = root;
         this.address = address;
@@ -310,7 +318,7 @@ class DiagnosticsPanel {
             this.resultsElement.append(DiagnosticsPanel.#line(result));
         };
         try {
-            await Diagnostics.runTests(this.address, this.getIceServers(), add);
+            await Diagnostics.runTests(this.address, this.getIceServers, add);
         } catch (err) {
             add({ level: 'bad', name: 'Tests stopped', message: err.message });
         } finally {

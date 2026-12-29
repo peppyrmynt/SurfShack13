@@ -9,14 +9,14 @@
 
 ## launching
 
-Byond does not start node itself. **SSvoicechat** triggers the TGS custom event `Voicechat` (needs TGS 6.3.0 or newer), and TGS runs [Voicechat.sh](../tools/tgs_scripts/Voicechat.sh). The script runs node in the background, restarts it if it crashes, and stops once DreamDaemon is gone. Starting and stopping is entirely up to the script, byond only triggers the event.
+Byond does not start node itself. **SSvoicechat** triggers the TGS custom event `Voicechat` (needs TGS 6.3.0 or newer), and TGS runs [Voicechat.sh](../tools/tgs_scripts/Voicechat.sh). The script runs node and [coturn](#turn-relay-coturn) in the background, restarts them if they crash, and stops once DreamDaemon is gone. Starting and stopping is entirely up to the script, byond only triggers the event.
 
 * **existing TGS instances:** `.tgs.yml` is only used to set up new instances. Put `tools/tgs_scripts/Voicechat.sh` in `<instance>/Configuration/EventScripts/` yourself, and update it there when it changes. Uploading it through TGS makes it executable, if you copy it by hand you need to `chmod +x` it
 * **logs:** `voicechat.log` in the `EventScripts` folder, or in the directory you ran the script from when starting by hand. The previous run is kept as `voicechat.log.old`. When TGS runs the script, errors from the script itself are in the TGS log
 * **without TGS:** start it by hand on linux from the game directory. The game prints the exact command when it starts
 
     ```bash
-    tools/tgs_scripts/Voicechat.sh . start <byond port> <node port> <DreamDaemon pid>
+    tools/tgs_scripts/Voicechat.sh . start <byond port> <node port> <DreamDaemon pid> <turn port> <public ip>
     ```
 
 ## testing
@@ -33,26 +33,30 @@ The voicechat page has a **connection diagnostics** section, which opens by itse
 
 Browsers don't tell pages why a connection failed, so blocked ports are detected by getting no answer. That can't tell apart a firewall on the player's side, one on the server's side and a wrong address.
 
-### TURN relay (coturn)
+## TURN relay (coturn)
 
-Voicechat has no TURN server yet, but you can test one with the test players. On TGS, [InstallDeps.sh](../tools/tgs_scripts/InstallDeps.sh) installs coturn if it can. To do it by hand:
+Players who can't connect to each other directly are relayed by [coturn](https://github.com/coturn/coturn). [Voicechat.sh](../tools/tgs_scripts/Voicechat.sh) starts and stops it together with node, using [turnserver.conf](turnserver.conf). Without coturn voicechat still works, but those players won't hear each other.
 
-```bash
-sudo apt-get install -y coturn && sudo systemctl disable --now coturn
-```
+* **installing:** on TGS, [InstallDeps.sh](../tools/tgs_scripts/InstallDeps.sh) does it if it can. To do it by hand:
 
-Debian starts the service right away, and until it is configured anyone can send traffic through it, so leave it disabled for now. Run coturn with a temporary login instead:
+    ```bash
+    sudo apt-get install -y coturn && sudo systemctl disable --now coturn
+    ```
 
-```bash
-turnserver -n --lt-cred-mech --user=test:<password> --realm=voicechat --no-tls --no-dtls --min-port=49152 --max-port=49252
-```
+    Keep the service of the package disabled. It uses the same port, and until it is configured anyone can send traffic through it
+* **ports:** open 3478 (UDP and TCP, `port_voicechat_turn` in `config/voicechat.txt`) and UDP 49152-65535
+* **NAT:** the game passes its public address to the script, so this needs no setup besides forwarding the ports
+* **logs:** `voicechat_turn.log`, next to `voicechat.log`. It contains the IP addresses of players
 
-* open port 3478 (UDP and TCP) and UDP 49152-49252. Behind NAT, also add `--external-ip=<public ip>`
-* on the test players page, enter `turn:<server ip>:3478?transport=udp, turn:<server ip>:3478?transport=tcp` and the login, then **run tests**
-* tick **only connect through the relay** before pressing start to force the audio of the test players through it, including to you. Peers should then say `relay`
-* to only test coturn, open `voicechat/node/public/voicechat_test.html` straight from disk, without the game
+### logins
 
-Stop this coturn afterwards, anyone with the login can send traffic through it.
+Only browsers that joined from the game get a login, and there is no password to configure. Voicechat.sh makes a new secret on every start and gives it to node and coturn. Node signs logins with it that expire after 30 seconds, see [turn.js](node/server/turn.js). coturn only checks them when a connection is opened, so calls can last longer.
+
+### testing it
+
+* tick **only connect through the TURN relay** on the test players page before pressing start. Peers should then say `relay`
+* **run tests** checks the relay over UDP and TCP, once you are connected
+* the TGS Test Suite relays messages through coturn, and checks that an expired login is refused
 
 ## web files
 
