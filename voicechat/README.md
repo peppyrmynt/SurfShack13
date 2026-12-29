@@ -55,6 +55,7 @@ Stop this coturn afterwards, anyone with the login can send traffic through it.
 | `voice_connection.js` | `VoiceConnection`, talks to the server and to other players. Knows nothing about the page |
 | `diagnostics.js` | explains failures, runs the tests, and the panel that shows them |
 | `voicechat.html`, `voicechat.js` | the page of players: microphone, volume, mute and settings |
+| `voice_detector.js` | an `AudioWorklet` that measures the microphone volume, so talking is also noticed while the tab is hidden |
 | `voicechat_test.html`, `voicechat_test.js` | the page of the test players |
 
 Files are sent to players with `browse_rsc`, so new ones also have to be added in `open_vc`.

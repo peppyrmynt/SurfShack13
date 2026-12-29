@@ -13,8 +13,8 @@ let distances = new Map();
 let mutedUsers = new Map();
 let gainNode = null;
 let vadAudioContext = null;
-let vadAnalyser = null;
 let vadSource = null;
+let vadDetector = null;
 let isVoiceActive = false;
 let lastActiveTime = 0;
 let isDeafened = false;
@@ -104,7 +104,7 @@ async function handleInputChange(event) {
     });
 
     setupGainNode(localStream);
-    setupVoiceActivityDetection();
+    await setupVoiceActivityDetection();
     connection.setStream(localStream);
 
     if (isMicTesting) {
@@ -126,7 +126,7 @@ async function getMic() {
         localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         await populateDevices();
         setupGainNode(localStream);
-        setupVoiceActivityDetection();
+        await setupVoiceActivityDetection();
         connection.setStream(localStream);
         if (micError) updateStatus('Connected successfully');
         micError = '';
@@ -195,63 +195,47 @@ function updateVolumes() {
 }
 
 // Voice Activity Detection (VAD)
-function setupVoiceActivityDetection() {
-    if (vadAudioContext) {
-        vadAudioContext.close();
+
+// BYOND serves files without a content type, and browsers only load worklets that are marked as JavaScript
+async function loadWorklet(ctx, file) {
+    const code = await (await fetch(file)).text();
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    try {
+        await ctx.audioWorklet.addModule(url);
+    } finally {
+        URL.revokeObjectURL(url);
     }
+}
 
-    vadAudioContext = new (window.AudioContext || window.webkitAudioContext)();
-    vadSource = vadAudioContext.createMediaStreamSource(localStream);
-    vadAnalyser = vadAudioContext.createAnalyser();
-    vadAnalyser.fftSize = 2048;
-    const bufferLength = vadAnalyser.frequencyBinCount;
-    const dataArray = new Float32Array(bufferLength);
+async function setupVoiceActivityDetection() {
+    vadAudioContext?.close();
+    const ctx = new AudioContext();
+    vadAudioContext = ctx;
+    await loadWorklet(ctx, 'voice_detector.js');
+    if (vadAudioContext !== ctx) return; // the microphone changed again in the meantime
 
-    vadSource.connect(vadAnalyser);
+    vadSource = ctx.createMediaStreamSource(localStream);
+    vadDetector = new AudioWorkletNode(ctx, 'voice-detector', {
+        numberOfOutputs: 0,
+        channelCount: 1,
+        channelCountMode: 'explicit', // mixes stereo microphones down to mono
+    });
+    vadDetector.port.onmessage = ({ data }) => handleMicLevel(data);
+    vadSource.connect(vadDetector);
+}
 
-    function getRMS() {
-        vadAnalyser.getFloatTimeDomainData(dataArray);
-        let sum = 0;
-        for (let i = 0; i < bufferLength; i++) {
-            sum += dataArray[i] * dataArray[i];
-        }
-        return Math.sqrt(sum / bufferLength);
-    }
+function handleMicLevel(rms) {
+    const detected = rms > volumeThreshold;
+    const indicator = document.getElementById('mic_test_visual_indicator');
+    indicator.style.backgroundColor = detected ? 'green' : 'grey';
+    indicator.style.width = `${Math.min(1, rms / 0.5) * 100}%`;
 
-    function monitorAudio() {
-        const rms = getRMS();
-        const now = Date.now();
-
-        const indicator = document.getElementById('mic_test_visual_indicator');
-        if (indicator) {
-            const level = Math.min(1, rms / 0.5) * 100;
-            const detected = rms > volumeThreshold;
-            indicator.style.backgroundColor = detected ? 'green' : 'grey';
-            indicator.style.width = `${level}%`;
-        }
-
-        if (!isManuallyMuted) {
-            if (rms > volumeThreshold) {
-                lastActiveTime = now;
-                if (!isVoiceActive) {
-                    isVoiceActive = true;
-                    handleVoiceActivityChange(true);
-                }
-            } else if (isVoiceActive && now - lastActiveTime > VAD_DEBOUNCE_TIME) {
-                isVoiceActive = false;
-                handleVoiceActivityChange(false);
-            }
-        } else {
-            if (isVoiceActive) {
-                isVoiceActive = false;
-                handleVoiceActivityChange(false);
-            }
-        }
-
-        requestAnimationFrame(monitorAudio);
-    }
-
-    monitorAudio();
+    const now = Date.now();
+    if (detected) lastActiveTime = now;
+    const active = !isManuallyMuted && (detected || (isVoiceActive && now - lastActiveTime <= VAD_DEBOUNCE_TIME));
+    if (active === isVoiceActive) return;
+    isVoiceActive = active;
+    handleVoiceActivityChange(active);
 }
 
 function handleVoiceActivityChange(active) {

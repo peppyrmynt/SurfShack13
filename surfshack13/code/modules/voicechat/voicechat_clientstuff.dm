@@ -86,6 +86,7 @@
 	C << browse_rsc('voicechat/node/public/voicechat.html')
 	C << browse_rsc('voicechat/node/public/voicechat.js')
 	C << browse_rsc('voicechat/node/public/voice_connection.js')
+	C << browse_rsc('voicechat/node/public/voice_detector.js')
 	C << browse_rsc('voicechat/node/public/diagnostics.js')
 	C << browse_rsc('voicechat/node/public/style.css')
 	C << browse_rsc('voicechat/node/public/stopclown.png')
