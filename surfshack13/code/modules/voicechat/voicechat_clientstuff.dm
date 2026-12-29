@@ -131,6 +131,7 @@
 
 		RegisterSignal(M, COMSIG_LIVING_DEATH, PROC_REF(on_mob_death))
 		RegisterSignal(M, COMSIG_LIVING_REVIVE, PROC_REF(on_mob_revive))
+		RegisterSignal(M, COMSIG_MOB_VOICE_ROOM_CHANGED, PROC_REF(on_voice_room_changed))
 
 
 /datum/controller/subsystem/voicechat/proc/on_client_changed_mob(client/C, mob/new_mob)
@@ -156,6 +157,7 @@
 			SIGNAL_REMOVETRAIT(TRAIT_MIMING),
 			COMSIG_LIVING_DEATH,
 			COMSIG_LIVING_REVIVE,
+			COMSIG_MOB_VOICE_ROOM_CHANGED,
 		))
 
 
@@ -184,6 +186,10 @@
 	check_mob_conditions(M)
 
 /datum/controller/subsystem/voicechat/proc/on_mob_revive(mob/M)
+	SIGNAL_HANDLER
+	check_mob_conditions(M)
+
+/datum/controller/subsystem/voicechat/proc/on_voice_room_changed(mob/M)
 	SIGNAL_HANDLER
 	check_mob_conditions(M)
 

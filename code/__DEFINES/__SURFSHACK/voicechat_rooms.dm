@@ -27,6 +27,9 @@ this will be replaced by logic in  code/modules/language/_language_holder.dm
 #define ROOM_INVALID "room_invalid"
 
 
+/// Sent to a mob after its voice_chat_room changed, so voicechat can move it: ()
+#define COMSIG_MOB_VOICE_ROOM_CHANGED "mob_voice_room_changed"
+
 GLOBAL_LIST_INIT(rooms_proximity, list(
 	ROOM_DRONE,
 	ROOM_GHOST,

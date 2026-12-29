@@ -71,14 +71,12 @@
 	B.revive(ADMIN_HEAL_ALL)
 	vc_check(code, "revive", B, common, A)
 
-	// dead, ghosted, revived, back in
+	// dead, ghosted, then revive pulls us back in by itself (grab_ghost)
 	B.death()
 	ghost = B.ghostize(TRUE)
 	vc_check(code, "death then ghost", ghost, ROOM_GHOST, B)
 	B.revive(ADMIN_HEAL_ALL)
-	vc_check(code, "body revived while ghosted", ghost, ROOM_GHOST, B)
-	ghost.reenter_corpse()
-	vc_check(code, "back in revived body", B, common, ghost)
+	vc_check(code, "revive pulls the ghost back in", B, common, ghost)
 
 	// into a mob that has its own voice, that one has to end
 	var/mob/living/carbon/human/other = new(T)
@@ -114,7 +112,15 @@
 	monkey.PossessByPlayer(ckey)
 	vc_check(code, "possess before monkeyize", monkey, common, borg)
 	monkey.monkeyize(instant = TRUE)
-	vc_check(code, "monkeyize", monkey, ROOM_MONKEY, null, FALSE)
+	vc_check(code, "monkeyize", monkey, ROOM_MONKEY, null)
+	monkey.humanize(instant = TRUE)
+	vc_check(code, "humanize", monkey, common, null)
+	// changing species while muted must not unmute
+	ADD_TRAIT(monkey, TRAIT_MUTE, "vc_debug")
+	monkey.monkeyize(instant = TRUE)
+	vc_check(code, "monkeyize while muted", monkey, ROOM_NONE, null, FALSE)
+	REMOVE_TRAIT(monkey, TRAIT_MUTE, "vc_debug")
+	vc_check(code, "unmuted monkey", monkey, ROOM_MONKEY, null)
 
 	// go home
 	old = mob
@@ -171,7 +177,7 @@
 	var/list/client_signals = SSvoicechat._signal_procs?[src]
 	vc_assert(client_signals?[COMSIG_CLIENT_MOB_LOGIN] && client_signals?[COMSIG_QDELETING], "  listening to the client")
 	if(isliving(mob))
-		vc_assert(length(SSvoicechat._signal_procs?[mob]) == 10, "  listening to our mob ([length(SSvoicechat._signal_procs?[mob])]/10 signals)")
+		vc_assert(length(SSvoicechat._signal_procs?[mob]) == 11, "  listening to our mob ([length(SSvoicechat._signal_procs?[mob])]/11 signals)")
 		if(try_mute)
 			var/mob/living/us = mob
 			var/room_before = room_map[code]
