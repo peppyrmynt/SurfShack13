@@ -35,7 +35,13 @@ Browsers don't tell pages why a connection failed, so blocked ports are detected
 
 ### TURN relay (coturn)
 
-Voicechat has no TURN server yet, but you can test one with the test players. Run coturn with a temporary login:
+Voicechat has no TURN server yet, but you can test one with the test players. On TGS, [InstallDeps.sh](../tools/tgs_scripts/InstallDeps.sh) installs coturn if it can. To do it by hand:
+
+```bash
+sudo apt-get install -y coturn && sudo systemctl disable --now coturn
+```
+
+Debian starts the service right away, and until it is configured anyone can send traffic through it, so leave it disabled for now. Run coturn with a temporary login instead:
 
 ```bash
 turnserver -n --lt-cred-mech --user=test:<password> --realm=voicechat --no-tls --no-dtls --min-port=49152 --max-port=49252

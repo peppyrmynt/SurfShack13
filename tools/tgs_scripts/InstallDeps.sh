@@ -9,6 +9,7 @@ has_ytdlp="$(command -v yt-dlp)"
 has_pip3="$(command -v pip3)"
 has_setsid="$(command -v setsid)"
 has_flock="$(command -v flock)"
+has_turnserver="$(command -v turnserver)"
 set -e
 set -x
 
@@ -50,4 +51,19 @@ if ! [ -x "$has_ytdlp" ]; then
 else
 	echo "Ensuring yt-dlp is up-to-date with pip3..."
 	pip3 install yt-dlp -U --break-system-packages
+fi
+
+# coturn relays voicechat for players who can't connect directly
+install_coturn() {
+	${has_sudo:+sudo} apt-get update && ${has_sudo:+sudo} apt-get install -y coturn || return 1
+	# Debian starts it right away, and until it is configured anyone can send traffic through it
+	if [ -d /run/systemd/system ]; then
+		${has_sudo:+sudo} systemctl disable --now coturn
+	fi
+}
+
+# only warn if this fails, the game works without it and must still launch
+if ! [ -x "$has_turnserver" ] && ! install_coturn; then
+	echo "Could not install coturn. Install it yourself with the following command:"
+	echo "sudo apt-get install -y coturn && sudo systemctl disable --now coturn"
 fi
