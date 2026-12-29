@@ -37,6 +37,7 @@ type Category = {
 };
 
 type ProductRecord = {
+  prison_pda?: boolean;
   path: string;
   name: string;
   price: number;
@@ -273,7 +274,7 @@ const Product = (props) => {
   const redPrice = Math.round(product.price * jobDiscount);
   const disabled =
     remaining === 0 ||
-    (!all_products_free && !user) ||
+    (!all_products_free && !user && !product.prison_pda) ||
     (!all_products_free &&
       !access &&
       (discount ? redPrice : product.price) > user?.cash);

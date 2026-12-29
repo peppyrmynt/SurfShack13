@@ -95,6 +95,19 @@
 	var/boxing_bonus = profile.boxing_bonus(user)
 	data["available"] = TRUE
 	data["balance"] = profile.balance
+	if(profile.mining_id)
+		data["mining_id"] = profile.mining_id
+		data["mining_seconds"] = ceil(profile.mining_seconds)
+	if(!COOLDOWN_FINISHED(profile, mining_notice))
+		data["mining_result"] = profile.mining_result
+	if(!COOLDOWN_FINISHED(profile, golden_window))
+		data["golden_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, golden_window) / (1 SECONDS))
+	if(!COOLDOWN_FINISHED(profile, peel_window))
+		data["peel_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, peel_window) / (1 SECONDS))
+	if(!COOLDOWN_FINISHED(profile, clown_boost))
+		data["clown_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, clown_boost) / (1 SECONDS))
+	if(!COOLDOWN_FINISHED(profile, taunt_window))
+		data["taunt"] = profile.taunt
 	data["balance_cap"] = CHAPPY_PUNCHER_MAX_BALANCE
 	data["per_click"] = profile.click_value(gaming_level, pwr_bonus, boxing_bonus)
 	data["critical_chance"] = profile.critical_chance(user)
@@ -169,12 +182,12 @@
 	var/datum/chappy_puncher_profile/profile = get_profile(ui.user)
 	if(!profile?.loaded)
 		return FALSE
-	// Only known button actions can produce the local console typing sound.
-	var/static/list/sound_actions = list("button_sound", "punch", "claim_anomaly", "overclock", "start_hunt", "retreat", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge")
+	// Only known button actions can produce the nearby console typing sound.
+	var/static/list/sound_actions = list("button_sound", "punch", "mine", "peel", "claim_anomaly", "overclock", "start_hunt", "retreat", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge")
 	if(action in sound_actions)
 		if(COOLDOWN_FINISHED(profile, typing_cooldown))
 			COOLDOWN_START(profile, typing_cooldown, 0.1 SECONDS)
-			ui.user.playsound_local(get_turf(computer), SFX_TERMINAL_TYPE, 25, FALSE)
+			playsound(computer, SFX_TERMINAL_TYPE, 22.5, FALSE, extrarange = 7 - SOUND_RANGE, use_reverb = FALSE)
 	if(profile.saving)
 		return FALSE
 
@@ -191,6 +204,13 @@
 			if(!COOLDOWN_FINISHED(profile, punch_ui_cooldown))
 				return FALSE
 			COOLDOWN_START(profile, punch_ui_cooldown, 0.3 SECONDS)
+			return TRUE
+		if("mine")
+			return chappy_puncher_production_multiplier(ui.user) > 0 && profile.start_mining(params["upgrade"])
+		if("peel")
+			if(!chappy_puncher_production_multiplier(ui.user) || !profile.claim_peel())
+				return FALSE
+			playsound(computer, 'sound/items/bikehorn.ogg', 15, FALSE, extrarange = 7 - SOUND_RANGE, use_reverb = FALSE)
 			return TRUE
 		if("claim_anomaly")
 			return profile.claim_anomaly(chappy_puncher_production_multiplier(ui.user))
@@ -247,6 +267,19 @@
 	/// Short-lived UI feedback and anomaly state shared by every PDA for this account.
 	var/critical_points = 0
 	COOLDOWN_DECLARE(critical_popup)
+	/// All arcade events are shared between PDAs and expire without SQL writes.
+	var/mining_id
+	var/mining_seconds = 0
+	var/mining_stake = 0
+	var/mining_result
+	COOLDOWN_DECLARE(mining_notice)
+	var/event_seconds
+	COOLDOWN_DECLARE(golden_window)
+	COOLDOWN_DECLARE(peel_window)
+	COOLDOWN_DECLARE(clown_boost)
+	var/taunt
+	COOLDOWN_DECLARE(taunt_window)
+	COOLDOWN_DECLARE(taunt_cooldown)
 	var/anomaly_countdown
 	COOLDOWN_DECLARE(anomaly_window)
 	/// Manual limit for isolated, non-database unit-test profiles.
@@ -420,7 +453,10 @@
 		value += hunt_bonus()
 		value += boxing_bonus ? 1 : 0
 		value += pwr_bonus ? 1 : 0
-	return value + gaming_bonus(gaming_level)
+	value += gaming_bonus(gaming_level)
+	if(!challenge_id && !COOLDOWN_FINISHED(src, golden_window))
+		value *= 3
+	return value
 
 /// Industrial fleets get a free retrofit every five levels, up to four times base output.
 /datum/chappy_puncher_profile/proc/retrofit_multiplier(upgrade_id, level)
@@ -429,7 +465,8 @@
 	return 1 + min(CHAPPY_PUNCHER_MAX_RETROFITS, round(level / CHAPPY_PUNCHER_RETROFIT_STEP))
 
 /datum/chappy_puncher_profile/proc/chassis_rate(upgrade_id, level)
-	return level * upgrade_specs[upgrade_id]["passive"] * retrofit_multiplier(upgrade_id, level)
+	var/working = mining_id == upgrade_id ? max(0, level - 1) : level
+	return working * upgrade_specs[upgrade_id]["passive"] * retrofit_multiplier(upgrade_id, level)
 
 /datum/chappy_puncher_profile/proc/fleet_rate()
 	var/rate = 0
@@ -451,7 +488,7 @@
 
 /// A hunt uses the normal run, with no extra currency, offline time or separate wallet.
 /datum/chappy_puncher_profile/proc/can_start_hunt(rate = null)
-	if(!loaded || saving || challenge_id || hunt_wins >= length(hunt_specs) || !COOLDOWN_FINISHED(src, hunt_timer))
+	if(!loaded || saving || challenge_id || mining_id || hunt_wins >= length(hunt_specs) || !COOLDOWN_FINISHED(src, hunt_timer))
 		return FALSE
 	var/list/target = hunt_specs[hunt_wins + 1]
 	return balance < CHAPPY_PUNCHER_MAX_BALANCE && manual_clicks_remaining() >= target["stages"] * target["armor"] && (isnull(rate) ? passive_rate() : rate) > 0
@@ -498,7 +535,9 @@
 	if(isnull(rate))
 		rate = passive_rate()
 	if(!challenge_id && !COOLDOWN_FINISHED(src, overclock_active))
-		return rate * 1.5
+		rate *= 1.5
+	if(!challenge_id && !COOLDOWN_FINISHED(src, clown_boost))
+		rate *= 1.25
 	return rate
 
 /// Read-only explanation of the current production gate, for the PDA display.
@@ -512,7 +551,7 @@
 	if(challenge_id == "bare_fists")
 		return "manual_drill"
 	if(!base_rate)
-		return "no_equipment"
+		return mining_id ? "mining" : "no_equipment"
 	if(multiplier == 0.5)
 		return "remote"
 	if(challenge_id == "low_power")
@@ -563,20 +602,85 @@
 	refresh_earning_achievements()
 	return TRUE
 
+/// Dispatch one owned unit. Its level stays intact for pricing, retrofits and saves.
+/datum/chappy_puncher_profile/proc/start_mining(upgrade_id)
+	if(!loaded || saving || challenge_id || mining_id || !COOLDOWN_FINISHED(src, hunt_timer) || !COOLDOWN_FINISHED(src, action_cooldown) || balance >= CHAPPY_PUNCHER_MAX_BALANCE)
+		return FALSE
+	if(!istext(upgrade_id) || !(upgrade_id in upgrade_specs) || !upgrade_specs[upgrade_id]["passive"] || !levels[upgrade_id])
+		return FALSE
+	mining_id = upgrade_id
+	mining_seconds = 60
+	mining_stake = 0
+	COOLDOWN_RESET(src, mining_notice)
+	COOLDOWN_START(src, action_cooldown, 0.2 SECONDS)
+	return TRUE
+
+/datum/chappy_puncher_profile/proc/mining_success()
+	return prob(60)
+
+/// Accumulate only output actually forgone on live ticks, including location penalties.
+/datum/chappy_puncher_profile/proc/mining_tick(seconds, multiplier, working_rate)
+	var/unit_rate = upgrade_specs[mining_id]["passive"] * retrofit_multiplier(mining_id, levels[mining_id])
+	var/full_rate = automation_rate(passive_rate(fleet_rate() + unit_rate))
+	mining_stake += (full_rate - working_rate) * multiplier * seconds
+	mining_seconds -= seconds
+	if(mining_seconds > 0)
+		return FALSE
+	mining_id = null
+	var/award = mining_success() ? min(round(mining_stake * 2), CHAPPY_PUNCHER_MAX_BALANCE - balance) : 0
+	mining_stake = 0
+	mining_result = award
+	COOLDOWN_START(src, mining_notice, 10 SECONDS)
+	return award > 0 && gain(award)
+
+/datum/chappy_puncher_profile/proc/claim_peel()
+	if(!loaded || saving || challenge_id || COOLDOWN_FINISHED(src, peel_window) || balance >= CHAPPY_PUNCHER_MAX_BALANCE || !passive_rate())
+		return FALSE
+	COOLDOWN_RESET(src, peel_window)
+	COOLDOWN_START(src, clown_boost, 30 SECONDS)
+	return TRUE
+
+/datum/chappy_puncher_profile/proc/clear_arcade_events()
+	mining_id = null
+	mining_seconds = 0
+	mining_stake = 0
+	COOLDOWN_RESET(src, mining_notice)
+	COOLDOWN_RESET(src, golden_window)
+	COOLDOWN_RESET(src, peel_window)
+	COOLDOWN_RESET(src, clown_boost)
+	COOLDOWN_RESET(src, taunt_window)
+
 /// Only actual powered PDA processing ticks generate automatic punches. No wall clock
 /// or saved timestamps, and no catch-up on login, reconnection or a new round.
 /datum/chappy_puncher_profile/proc/produce(seconds_per_tick, multiplier = 1)
 	if(!loaded || saving || balance >= CHAPPY_PUNCHER_MAX_BALANCE || !isnum(seconds_per_tick) || seconds_per_tick <= 0 || (multiplier != 0.5 && multiplier != 1))
 		return FALSE
+	var/elapsed = min(seconds_per_tick, 5)
 	var/rate = automation_rate()
+	var/mining_paid = FALSE
+	if(mining_id)
+		var/away_time = min(elapsed, mining_seconds)
+		mining_paid = mining_tick(away_time, multiplier, rate)
+		if(away_time < elapsed)
+			rate = (rate * away_time + automation_rate() * (elapsed - away_time)) / elapsed
+	if(!challenge_id && COOLDOWN_FINISHED(src, hunt_timer))
+		if(isnull(event_seconds))
+			event_seconds = rand(90, 180)
+		event_seconds -= elapsed
+		if(event_seconds <= 0)
+			event_seconds = rand(90, 180)
+			if(can_punch() && prob(25))
+				COOLDOWN_START(src, golden_window, 10 SECONDS)
+			else if(rate)
+				COOLDOWN_START(src, peel_window, 10 SECONDS)
 	if(!rate)
-		return FALSE
-	var/production = production_remainder + rate * min(seconds_per_tick, 5) * multiplier
+		return mining_paid
+	var/production = production_remainder + rate * elapsed * multiplier
 	var/earned = round(production)
 	production_remainder = production - earned
 	var/old_balance = balance
 	if(!gain(earned))
-		return FALSE
+		return mining_paid
 	if(!COOLDOWN_FINISHED(src, hunt_timer))
 		hunt_damage(balance - old_balance)
 	else if(!challenge_id && balance < CHAPPY_PUNCHER_MAX_BALANCE)
@@ -647,13 +751,17 @@
 	var/old_balance = balance
 	if(!gain(value))
 		return FALSE
-	// Reuse Intento's gamified harm sound. Keep it quiet and private to the pilot.
+	if(COOLDOWN_FINISHED(src, taunt_cooldown) && prob(4))
+		taunt = pick("Have you considered doing your actual job?", "The captain is paying you for this?", "I've been hit harder by a maintenance drone.", "I'm reporting you to Personnel.", "Please stop. I have two smaller punching bags.", "Is that all Robotics could afford?")
+		COOLDOWN_START(src, taunt_window, 4 SECONDS)
+		COOLDOWN_START(src, taunt_cooldown, 30 SECONDS)
+	// Intento's punch and the bike horn share the same nearby audio settings.
 	if(critical)
 		critical_points = balance - old_balance
 		COOLDOWN_START(src, critical_popup, 1 SECONDS)
 		COOLDOWN_RESET(src, punch_ui_cooldown)
 		if(player)
-			player.playsound_local(get_turf(player), 'sound/items/intents/Harm.ogg', 15, FALSE, pressure_affected = FALSE, use_reverb = FALSE)
+			playsound(player, 'sound/items/intents/Harm.ogg', 15, FALSE, extrarange = 7 - SOUND_RANGE, use_reverb = FALSE)
 	return TRUE
 
 /// Quote only affordable levels, using the same routine for display and transactions.
@@ -751,6 +859,7 @@
 	dirty = TRUE
 
 /datum/chappy_puncher_profile/proc/reset_run(seed)
+	clear_arcade_events()
 	// End the boost without resetting the account-wide recharge cooldown.
 	COOLDOWN_RESET(src, overclock_active)
 	COOLDOWN_RESET(src, anomaly_window)
@@ -998,6 +1107,7 @@
 	if(!run)
 		return FALSE
 	restore_run(run)
+	clear_arcade_events()
 	COOLDOWN_RESET(src, anomaly_window)
 	COOLDOWN_RESET(src, critical_popup)
 	dirty = FALSE

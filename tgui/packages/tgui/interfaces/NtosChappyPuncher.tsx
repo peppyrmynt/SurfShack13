@@ -71,6 +71,7 @@ type Hunt = {
 
 const productionMessages = {
   active: 'Automation operating normally.',
+  mining: 'Your only working mech is mining on Lavaland.',
   saving: 'Automation paused while saving.',
   storage: 'Automation paused in a locker or without a valid location.',
   capacity: 'Punch storage full. Requisition equipment to resume.',
@@ -88,6 +89,13 @@ type Data = {
   balance_cap: number;
   per_click: number;
   critical_chance: number;
+  mining_id?: string;
+  mining_seconds?: number;
+  mining_result?: number;
+  golden_seconds?: number;
+  peel_seconds?: number;
+  clown_seconds?: number;
+  taunt?: string;
   critical_id?: number;
   critical_points?: number;
   boxing_bonus: BooleanLike;
@@ -276,6 +284,10 @@ const stationSprites: Record<string, { icon: string; state: string }> = {
   limited_taps: { icon: 'icons/obj/weapons/grenade.dmi', state: 'emp' },
   syndicate_test: { icon: 'icons/mob/rideables/mecha.dmi', state: 'mauler' },
   revenge: { icon: 'icons/obj/fluff/gym_equipment.dmi', state: 'punchingbag' },
+  peel: {
+    icon: 'icons/obj/service/hydroponics/harvest.dmi',
+    state: 'banana_peel',
+  },
   anomaly: {
     icon: 'icons/obj/weapons/guns/projectiles.dmi',
     state: 'bluespace',
@@ -428,7 +440,9 @@ function HuntBoard() {
             {!!hunt_expired && (
               <NoticeBox>Time ran out. You can retry for free.</NoticeBox>
             )}
-            {manual_clicks_remaining < requiredHits ? (
+            {data.mining_id ? (
+              <Box color="average">Wait for your mining mech to return.</Box>
+            ) : manual_clicks_remaining < requiredHits ? (
               <Box color="average">
                 You need {requiredHits} manual hits left this shift.
               </Box>
@@ -661,6 +675,15 @@ function Requisitions(props: {
         </Button>
       ))}
     >
+      {!data.challenge_id &&
+        !data.hunt_seconds &&
+        !data.mining_id &&
+        upgrades.some((item) => item.level && !item.click_bonus) && (
+          <Box mb={1} color="label">
+            Lavaland expedition · Send one mech away for 60s of live training.
+            60% chance to recover double its lost output, otherwise nothing.
+          </Box>
+        )}
       {!!recommended && (
         <Box mb={1} color="good">
           Best value: {recommended.name}
@@ -711,6 +734,23 @@ function Requisitions(props: {
                       </Box>
                     )}
                   </Box>
+                  {!!upgrade.level &&
+                    !upgrade.click_bonus &&
+                    !data.challenge_id &&
+                    !data.hunt_seconds &&
+                    !data.mining_id && (
+                      <Button
+                        icon="mountain"
+                        disabled={
+                          !!saving ||
+                          !data.production_multiplier ||
+                          balance >= data.balance_cap
+                        }
+                        onClick={() => act('mine', { upgrade: upgrade.id })}
+                      >
+                        Send one mining
+                      </Button>
+                    )}
                   {eta && (
                     <Box color="average" fontSize="11px">
                       {eta}
@@ -1004,20 +1044,39 @@ function TrainingControls(props: {
                   <Icon name="arrow-right" color="label" />
                 </Stack.Item>
                 <Stack.Item>
-                  <div className={'Chappy__bag Chappy__bag--' + props.bag}>
-                    <DmIcon
-                      icon="icons/obj/fluff/gym_equipment.dmi"
-                      icon_state={
-                        punchFrame ? 'punchingbag-punch' : 'punchingbag'
+                  <Box position="relative">
+                    <div
+                      className={
+                        'Chappy__bag Chappy__bag--' +
+                        (data.golden_seconds ? 'gold' : props.bag)
                       }
-                      frame={punchFrame || 1}
-                      width="52px"
-                      height="52px"
-                      fallback={
-                        <Icon name="bullseye" color="average" size={2} />
-                      }
-                    />
-                  </div>
+                    >
+                      <DmIcon
+                        icon="icons/obj/fluff/gym_equipment.dmi"
+                        icon_state={
+                          punchFrame ? 'punchingbag-punch' : 'punchingbag'
+                        }
+                        frame={punchFrame || 1}
+                        width="52px"
+                        height="52px"
+                        fallback={
+                          <Icon name="bullseye" color="average" size={2} />
+                        }
+                      />
+                    </div>
+                    {!!data.peel_seconds && (
+                      <Box position="absolute" left="0" top="0">
+                        <Button
+                          color="yellow"
+                          tooltip="Clown sabotage! Clear the peel for +25% automation for 30s."
+                          disabled={!!saving || !per_second}
+                          onClick={() => act('peel')}
+                        >
+                          <StationSprite id="peel" size={36} />
+                        </Button>
+                      </Box>
+                    )}
+                  </Box>
                 </Stack.Item>
               </Stack>
             </Stack.Item>
@@ -1081,6 +1140,38 @@ function TrainingControls(props: {
           )}
         </Stack.Item>
       </Stack>
+      {data.taunt && (
+        <Box italic color="label">
+          Chappy: “{data.taunt}”
+        </Box>
+      )}
+      {!!data.golden_seconds && (
+        <Box color="yellow" bold>
+          Golden Chappy · ×3 manual punches · {data.golden_seconds}s
+        </Box>
+      )}
+      {!!data.peel_seconds && (
+        <Box color="yellow">
+          Click the peel on Chappy for +25% automation · {data.peel_seconds}s
+        </Box>
+      )}
+      {!!data.clown_seconds && (
+        <Box color="good">HONK! +25% automation · {data.clown_seconds}s</Box>
+      )}
+      {data.mining_id && (
+        <Box color="average">
+          Mining · {upgrades.find((item) => item.id === data.mining_id)?.name} ·{' '}
+          {data.mining_seconds}s left. Starting a drill or prestiging cancels
+          the trip.
+        </Box>
+      )}
+      {typeof data.mining_result === 'number' && (
+        <Box color={data.mining_result ? 'good' : 'label'}>
+          {data.mining_result
+            ? 'Ore recovered! +' + format(data.mining_result) + ' punches.'
+            : 'Mech returned empty-handed.'}
+        </Box>
+      )}
       {props.target && <HuntStatus target={props.target} />}
       <Button
         fluid

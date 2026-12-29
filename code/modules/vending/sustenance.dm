@@ -27,26 +27,24 @@
 	payment_department = NO_FREEBIES
 
 /obj/machinery/vending/sustenance/Initialize(mapload)
-	// Only permanent brig gets the discounted PDA, not labor camps or ruins.
+	// Only permanent brig gets the free PDA, not labor camps or ruins.
 	if(type == /obj/machinery/vending/sustenance && istype(get_area(src), /area/station/security/prison))
 		products = products.Copy()
 		products[/obj/item/modular_computer/pda/clear] = 6
 	return ..()
 
-/obj/machinery/vending/sustenance/build_inventories(start_empty)
+/// Zero custom prices otherwise fall back to the machine's standard price.
+/obj/machinery/vending/sustenance/collect_records_for_static_data(list/records, list/categories, premium)
 	. = ..()
-	set_prison_pda_price()
+	for(var/list/entry as anything in .)
+		if(entry["path"] == "modular_computer-pda-clear")
+			entry["price"] = 0
+			entry["prison_pda"] = TRUE
 
-/obj/machinery/vending/sustenance/reset_prices(list/recordlist, list/premiumlist)
-	. = ..()
-	set_prison_pda_price()
-
-/// Apply the fixed prison price locally, including after economy price resets.
-/obj/machinery/vending/sustenance/proc/set_prison_pda_price()
-	for(var/datum/data/vending_product/record as anything in product_records)
-		if(record.product_path == /obj/item/modular_computer/pda/clear)
-			record.custom_price = 50
-			break
+/obj/machinery/vending/sustenance/proceed_payment(obj/item/card/id/paying_id_card, mob/living/mob_paying, datum/data/vending_product/product_to_vend, price_to_use, discountless)
+	if(product_to_vend.product_path == /obj/item/modular_computer/pda/clear)
+		return istype(paying_id_card, /obj/item/card/id/advanced/prisoner)
+	return ..()
 
 /obj/item/vending_refill/sustenance
 	machine_name = "Sustenance Vendor"

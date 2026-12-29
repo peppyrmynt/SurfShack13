@@ -679,10 +679,12 @@
 			continue
 		TEST_ASSERT_NOTNULL(pda_record, "Permanent brig's Sustenance Vendor stocks clear PDAs")
 		TEST_ASSERT_EQUAL(pda_record.max_amount, 6, "Stock enough PDAs for the prison wing")
-		TEST_ASSERT_EQUAL(pda_record.custom_price, 50, "The PDA costs 50 credits")
-		TEST_ASSERT_EQUAL(vendor.payment_department, NO_FREEBIES, "The prison price has no department discount")
 		vendor.reset_prices(vendor.product_records, vendor.coin_records)
-		TEST_ASSERT_EQUAL(pda_record.custom_price, 50, "The prison price remains fixed after an economy refresh")
+		var/list/records = vendor.collect_records_for_static_data(list(pda_record), list(), FALSE)
+		TEST_ASSERT_EQUAL(records[1]["price"], 0, "The PDA remains free after an economy refresh")
+		var/obj/item/card/id/advanced/prisoner/card = allocate(/obj/item/card/id/advanced/prisoner)
+		TEST_ASSERT(vendor.proceed_payment(card, null, pda_record, vendor.default_price, FALSE), "A prisoner needs no credits for a PDA")
+		TEST_ASSERT(!vendor.proceed_payment(null, null, pda_record, 0, FALSE), "Free PDAs still require a prisoner ID")
 
 /datum/unit_test/chappy_puncher_mauler/Run()
 	var/datum/chappy_puncher_profile/profile = allocate(/datum/chappy_puncher_profile)
@@ -924,3 +926,63 @@
 	TEST_ASSERT_EQUAL(results[2], "2. bravo — 9999999 punches", "Break ties by ckey")
 	TEST_ASSERT_EQUAL(results[3], "3. charlie — 9999999 punches", "Keep both tied pilots")
 	TEST_ASSERT_EQUAL(first.pending_doubloons(), 0, "Rankings never grant Doubloons")
+
+/datum/chappy_puncher_profile/test_expedition
+	var/successful_trip = TRUE
+
+/datum/chappy_puncher_profile/test_expedition/mining_success()
+	return successful_trip
+
+/datum/unit_test/chappy_puncher_expedition/Run()
+	var/datum/chappy_puncher_profile/test_expedition/profile = allocate(/datum/chappy_puncher_profile/test_expedition)
+	profile.levels["loader"] = 1
+	profile.levels["gloves"] = 1
+	TEST_ASSERT(!profile.start_mining(list("loader")), "Reject malformed mining selections")
+	TEST_ASSERT(!profile.start_mining("gloves"), "Manual upgrades cannot mine")
+	TEST_ASSERT(!profile.start_mining("mauler"), "Cannot send an unowned mech")
+	TEST_ASSERT(profile.start_mining("loader"), "Dispatch an owned Ripley")
+	TEST_ASSERT_EQUAL(profile.fleet_rate(), 0, "A lone mining mech stops producing")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(!profile.start_mining("loader"), "Only one expedition per account")
+	profile.produce(5, 0)
+	TEST_ASSERT_EQUAL(profile.mining_seconds, 60, "Lockers suspend mining")
+	for(var/tick in 1 to 12)
+		profile.produce(5, 0.5)
+	TEST_ASSERT_EQUAL(profile.balance, 60, "Double the actual half-speed output forgone")
+	TEST_ASSERT_EQUAL(profile.fleet_rate(), 1, "The mech returns to work")
+	TEST_ASSERT_NULL(profile.mining_id, "No second payout after returning")
+	profile.successful_trip = FALSE
+	profile.levels["loader"] = 5
+	TEST_ASSERT(profile.start_mining("loader"), "A second trip can fail")
+	TEST_ASSERT_EQUAL(profile.fleet_rate(), 8, "Only one of five retrofitted units leaves")
+	for(var/tick in 1 to 12)
+		profile.produce(5)
+	TEST_ASSERT_EQUAL(profile.balance, 540, "Failed trips grant only the working fleet's production")
+	TEST_ASSERT_EQUAL(profile.fleet_rate(), 10, "Failure never destroys the dispatched mech")
+
+/datum/unit_test/chappy_puncher_arcade_events/Run()
+	var/datum/chappy_puncher_profile/test_critical/profile = allocate(/datum/chappy_puncher_profile/test_critical)
+	profile.levels["loader"] = 4
+	TEST_ASSERT(!profile.claim_peel(), "No bonus without a live peel")
+	COOLDOWN_START(profile, peel_window, 10 SECONDS)
+	TEST_ASSERT(profile.claim_peel(), "Claim the clown boost")
+	TEST_ASSERT(!profile.claim_peel(), "A peel cannot be claimed twice")
+	TEST_ASSERT_EQUAL(profile.automation_rate(), 5, "Clown boost adds 25 percent")
+	COOLDOWN_START(profile, golden_window, 10 SECONDS)
+	TEST_ASSERT_EQUAL(profile.click_value(), 3, "Golden Chappy triples manual rewards")
+	TEST_ASSERT(profile.punch_chappy(), "Land a golden punch")
+	TEST_ASSERT_EQUAL(profile.balance, 3, "Manual points tripled once")
+	TEST_ASSERT(!profile.punch_chappy(), "Golden Chappy respects the click limit")
+	COOLDOWN_RESET(profile, action_cooldown)
+	profile.force_critical = TRUE
+	TEST_ASSERT(profile.punch_chappy(), "Golden critical accepted")
+	TEST_ASSERT_EQUAL(profile.balance, 9, "Critical doubles the tripled value")
+	TEST_ASSERT_EQUAL(profile.automation_rate(), 5, "Golden punches do not multiply automation")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.start_mining("loader"), "Mining can run during normal training")
+	COOLDOWN_RESET(profile, action_cooldown)
+	TEST_ASSERT(profile.start_challenge("bare_fists"), "Enter a drill")
+	TEST_ASSERT_NULL(profile.mining_id, "A drill cancels mining")
+	TEST_ASSERT_EQUAL(profile.click_value(), 1, "No golden bonus in a drill")
+	TEST_ASSERT(COOLDOWN_FINISHED(profile, clown_boost), "No clown boost carries into drills")
+	TEST_ASSERT(!profile.start_mining("loader"), "Drills block mining")
