@@ -6646,6 +6646,7 @@
 #include "surfshack13\code\modules\vehicles\mecha\combat\locker_mech.dm"
 #include "surfshack13\code\modules\voicechat\_voicechat.dm"
 #include "surfshack13\code\modules\voicechat\voicechat_clientstuff.dm"
+#include "surfshack13\code\modules\voicechat\voicechat_debug_TEMP.dm"
 #include "surfshack13\code\modules\voicechat\voicechat_overlay.dm"
 #include "surfshack13\code\modules\voicechat\voicechat_routes.dm"
 #include "surfshack13\code\modules\voicechat\voicechat_test_players.dm"
