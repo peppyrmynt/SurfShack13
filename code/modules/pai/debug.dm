@@ -11,7 +11,7 @@
 	if(isnull(choice))
 		return
 
-	var/chosen_name = input(choice, "Enter your pAI name:", "pAI Name", "Personal AI") as text|null
+	var/chosen_name = tgui_input_text(choice, "Enter your pAI name:", "pAI Name", "Personal AI", MAX_NAME_LEN)
 	if (isnull(chosen_name))
 		return
 
