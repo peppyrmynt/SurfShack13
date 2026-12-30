@@ -1,6 +1,7 @@
 [package]
 name = "byondsocket"
 version = "1.0.0"
+edition = "2021"
 description = "Sends voicechat messages from BYOND to the node server"
 publish = false
 
