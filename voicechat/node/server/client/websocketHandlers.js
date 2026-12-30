@@ -38,7 +38,7 @@ function createConnectionHandler(byondPort, io) {
                 }
             } else {
                 console.log('Invalid sessionId', sessionId);
-                socket.emit('update', { type: 'status', data: 'This link is invalid or was already used. Join again from the game, as you need a new link each time.' });
+                socket.emit('update', { type: 'status', data: 'Disconnected: bad sessionId. make sure you use the verb to connect as you need a new link each time.' });
                 socket.disconnect();
             }
         });

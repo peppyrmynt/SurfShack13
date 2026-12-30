@@ -61,7 +61,7 @@ function monitorParentProcess(shutdown_function) {
 
 monitorParentProcess(shutdown_function);
 
-// Voicechat.sh only passes this if it runs coturn
+// Voicechat.sh only passes this if coturn is installed
 if (argv['turn-port']) startTurn(argv['turn-port'], process.env.TURN_SECRET);
 
 // Start servers

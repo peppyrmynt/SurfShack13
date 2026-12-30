@@ -1,6 +1,5 @@
 // One player's connection to voicechat: the server that says who is in range, and the audio connections to them.
 // Knows nothing about the page. It dispatches these events, with their data in event.detail:
-// Every reason is one or more full sentences, except for closed, where it is a short code of socket.io.
 //
 //   status          { message }            something to show the player
 //   unreachable     { reason }             the server can't be reached, keeps retrying
@@ -127,7 +126,7 @@ class VoiceConnection extends EventTarget {
                 await pc.setLocalDescription(await pc.createAnswer());
                 socket.emit('answer', { to: from, answer: pc.localDescription });
             } catch (err) {
-                this.#failPeer(from, pc, `Their call could not be answered (${err.message}).`);
+                this.#failPeer(from, pc, `could not answer their call, ${err.message}`);
             }
         });
         socket.on('answer', async ({ from, answer }) => {
@@ -135,7 +134,7 @@ class VoiceConnection extends EventTarget {
             try {
                 await pc?.setRemoteDescription(answer);
             } catch (err) {
-                this.#failPeer(from, pc, `Their answer could not be used (${err.message}).`);
+                this.#failPeer(from, pc, `could not use their answer, ${err.message}`);
             }
         });
         socket.on('ice-candidate', ({ from, candidate }) => {
@@ -154,9 +153,9 @@ class VoiceConnection extends EventTarget {
         }
         const noAnswer = setTimeout(() => {
             if (pc.signalingState === 'have-local-offer') {
-                this.#failPeer(userCode, pc, 'They never answered. Their page may be closed or frozen.');
+                this.#failPeer(userCode, pc, 'they never answered. Their page may be closed or frozen');
             } else if (!pc.remoteDescription) {
-                this.#failPeer(userCode, pc, 'They never called. Their page may be closed or frozen.');
+                this.#failPeer(userCode, pc, 'they never called. Their page may be closed or frozen');
             }
         }, VoiceConnection.NO_ANSWER_TIMEOUT);
 
@@ -183,7 +182,7 @@ class VoiceConnection extends EventTarget {
             await pc.setLocalDescription(await pc.createOffer());
             this.socket.emit('offer', { to: userCode, offer: pc.localDescription });
         } catch (err) {
-            this.#failPeer(userCode, pc, `The call could not be started (${err.message}).`);
+            this.#failPeer(userCode, pc, `could not call them, ${err.message}`);
         }
     }
 

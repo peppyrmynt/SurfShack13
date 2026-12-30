@@ -35,7 +35,7 @@ Browsers don't tell pages why a connection failed, so blocked ports are detected
 
 ## TURN relay (coturn)
 
-Players who can't connect to each other directly are relayed by [coturn](https://github.com/coturn/coturn). [Voicechat.sh](../tools/tgs_scripts/Voicechat.sh) starts and stops it together with node, using [config/turnserver.conf](../config/turnserver.conf). Without coturn voicechat still works, but those players won't hear each other.
+Players who can't connect to each other directly are relayed by [coturn](https://github.com/coturn/coturn). [Voicechat.sh](../tools/tgs_scripts/Voicechat.sh) starts and stops it together with node, using [turnserver.conf](turnserver.conf). Without coturn voicechat still works, but those players won't hear each other.
 
 * **installing:** on TGS, [InstallDeps.sh](../tools/tgs_scripts/InstallDeps.sh) does it if it can. To do it by hand:
 
@@ -44,8 +44,7 @@ Players who can't connect to each other directly are relayed by [coturn](https:/
     ```
 
     Keep the service of the package disabled. It uses the same port, and until it is configured anyone can send traffic through it
-* **settings:** every option is explained in [turnserver.conf](../config/turnserver.conf), only the listening port is in [voicechat.txt](../config/voicechat.txt). On TGS, edit it in `<instance>/Configuration/GameStaticFiles/config/`. Existing instances don't get new config files by themselves, so copy it there once. Without it coturn is not started
-* **ports:** open 3478 (UDP and TCP, `port_voicechat_turn` in `config/voicechat.txt`) and UDP 49152-65535 (`min-port` and `max-port` in `config/turnserver.conf`)
+* **ports:** open 3478 (UDP and TCP, `port_voicechat_turn` in `config/voicechat.txt`) and UDP 49152-65535
 * **NAT:** the game passes its public address to the script, so this needs no setup besides forwarding the ports
 * **logs:** `voicechat_turn.log`, next to `voicechat.log`. It contains the IP addresses of players
 
@@ -56,7 +55,7 @@ Only browsers that joined from the game get a login, and there is no password to
 ### testing it
 
 * tick **only connect through the TURN relay** on the test players page before pressing start. Peers should then say `relay`
-* **run tests** checks the relay over UDP and TCP.
+* **run tests** checks the relay over UDP and TCP, once you are connected
 * the TGS Test Suite relays messages through coturn, and checks that an expired login is refused
 
 ## web files

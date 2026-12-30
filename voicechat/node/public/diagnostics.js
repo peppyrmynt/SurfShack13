@@ -4,10 +4,10 @@ const Diagnostics = (() => {
     const GATHER_TIMEOUT = 8000;
 
     const MIC_ERRORS = {
-        NotAllowedError: 'The microphone is blocked. Allow it in the address bar, and in the privacy settings of your OS.',
-        NotFoundError: 'No microphone was found. Plug one in, then try again.',
-        NotReadableError: 'The microphone is in use by another program, or its driver failed.',
-        OverconstrainedError: 'The selected microphone is gone. Pick another one in the settings.',
+        NotAllowedError: 'Microphone blocked. Allow it in the address bar, and in the privacy settings of your OS',
+        NotFoundError: 'No microphone found. Plug one in, then try again',
+        NotReadableError: 'Microphone is in use by another program, or its driver failed',
+        OverconstrainedError: 'The selected microphone is gone. Pick another one in settings',
     };
 
     // Says whether anything answers on the port: 'open', 'refused' or 'timeout'
@@ -28,20 +28,20 @@ const Diagnostics = (() => {
     function explainProbe(result, address) {
         const port = address.split(':').pop();
         return {
-            open: `TCP port ${port} answers, so it is not blocked.`,
-            refused: `TCP port ${port} refused the connection. Voicechat is probably not running, or a browser extension blocked it.`,
-            timeout: `TCP port ${port} did not answer. It is probably blocked by a firewall (yours or the server's), or the server address is wrong.`,
+            open: `TCP port ${port} answers, so it is not blocked`,
+            refused: `TCP port ${port} refused the connection. Voicechat is probably not running, or a browser extension blocked it`,
+            timeout: `TCP port ${port} did not answer. It is probably blocked by a firewall (yours or the server's), or the server address is wrong`,
         }[result];
     }
 
     async function explainUnreachable(address, err) {
         const result = await probePort(address);
-        if (result !== 'open') return explainProbe(result, address);
-        return `The voicechat server can be reached, but it did not accept the connection (${err.message}).`;
+        const reason = explainProbe(result, address);
+        return result === 'open' ? `${reason}, but the voicechat connection failed (${err.message})` : reason;
     }
 
     function explainMicError(err) {
-        return MIC_ERRORS[err.name] || `The microphone failed for an unknown reason (${err.name}: ${err.message}).`;
+        return MIC_ERRORS[err.name] || `Microphone failed: ${err.name} ${err.message}`;
     }
 
     async function inspectPeer(pc) {
@@ -79,15 +79,15 @@ const Diagnostics = (() => {
 
     async function explainFailedPeer(pc) {
         const { localTypes, remoteTypes } = await inspectPeer(pc);
-        if (!remoteTypes.size) return 'They never sent any addresses to connect to. Their page may be closed, or their browser may be hiding the addresses.';
-        if (!localTypes.size) return 'Your browser found no address to connect from. A VPN, extension or privacy setting may be blocking WebRTC.';
+        if (!remoteTypes.size) return 'they never sent any addresses to connect to. Their page may be closed, or their browser hides them';
+        if (!localTypes.size) return 'your browser found no address to connect from. A VPN, extension or privacy setting may be blocking WebRTC';
         if (localTypes.has('relay') || remoteTypes.has('relay')) {
-            return 'The connection failed even with the TURN relay. The UDP relay ports are probably blocked by the firewall of the server.';
+            return 'even the TURN relay did not work. Check the UDP relay port range in the firewall of the server';
         }
         if (!localTypes.has('srflx') && !remoteTypes.has('srflx')) {
-            return 'Neither side could find its public address, so a firewall is probably blocking UDP. No TURN relay was available either.';
+            return 'neither side could find its public address, so UDP is probably blocked by a firewall. The TURN relay could not be reached either';
         }
-        return 'A firewall or strict NAT on either side blocked the direct connection, and no TURN relay was available.';
+        return 'a direct connection was blocked by a firewall or strict NAT on either side, and the TURN relay could not be reached';
     }
 
     // --- Tests
@@ -120,10 +120,10 @@ const Diagnostics = (() => {
     }
 
     function explainTurnError(error) {
-        if (!error) return 'The relay did not answer. The port is probably blocked, or coturn is not running.';
-        if (error.code === 401) return 'The relay refused the login. Its secret may not match the voicechat server, or the clock of the server may be wrong.';
-        if (error.code === 701) return 'The relay could not be reached. The port is probably blocked, or coturn is not running.';
-        return `The relay answered with an error (${error.code}: ${error.text}).`;
+        if (!error) return 'no answer. The port is probably blocked, or coturn is not running';
+        if (error.code === 401) return 'wrong username or password';
+        if (error.code === 701) return 'cannot be reached. The port is probably blocked, or coturn is not running';
+        return `error ${error.code} ${error.text}`;
     }
 
     // Sends a message to ourselves through the relay, as getting an address doesn't prove that traffic passes
@@ -151,12 +151,8 @@ const Diagnostics = (() => {
         }
     }
 
-    /**
-     * Tests everything voicechat needs. Calls onResult with { level, name, message } for each test, level is good, bad or info.
-     * connected is whether we joined the voicechat server, as it only tells us about its relay then.
-     * getIceServers is called for every relay test, as TURN logins expire quickly.
-     */
-    async function runTests({ address, connected, getIceServers, onResult }) {
+    /** Tests everything voicechat needs. getIceServers is called for every relay test, as TURN logins expire quickly. Calls onResult with { level, name, message } for each, level is good, bad or info */
+    async function runTests(address, getIceServers, onResult) {
         const add = (level, name, message) => onResult({ level, name, message });
         const urlsOf = (server) => [server.urls].flat();
         const urls = (await getIceServers()).flatMap(urlsOf);
@@ -164,12 +160,12 @@ const Diagnostics = (() => {
         const turnUrls = urls.filter((url) => url.startsWith('turn'));
 
         if (!window.isSecureContext) {
-            add('bad', 'Browser', 'This page is not on localhost, so the browser will not allow it to use the microphone.');
+            add('bad', 'Browser', 'This page is not on localhost, so the browser will not allow the microphone');
         } else if (!window.RTCPeerConnection) {
-            add('bad', 'Browser', 'The browser does not support WebRTC, or it is turned off.');
+            add('bad', 'Browser', 'WebRTC is missing or turned off');
             return;
         } else {
-            add('good', 'Browser', 'The browser supports voicechat.');
+            add('good', 'Browser', 'Supports voicechat');
         }
 
         try {
@@ -178,49 +174,40 @@ const Diagnostics = (() => {
             const permission = await navigator.permissions.query({ name: 'microphone' }).then((p) => p.state, () => 'unknown');
             if (permission === 'denied') add('bad', 'Microphone', MIC_ERRORS.NotAllowedError);
             else if (!mics) add('bad', 'Microphone', MIC_ERRORS.NotFoundError);
-            else if (permission === 'granted') add('good', 'Microphone', 'A microphone was found, and this page is allowed to use it.');
-            else add('good', 'Microphone', 'A microphone was found, but the browser may still ask you to allow it.');
+            else add('good', 'Microphone', `Found, permission: ${permission}`);
         } catch (err) {
-            add('bad', 'Microphone', `The microphone could not be checked (${err.message}).`);
+            add('bad', 'Microphone', `Could not check: ${err.message}`);
         }
 
         if (address) {
             const result = await probePort(address);
             add(result === 'open' ? 'good' : 'bad', 'Voicechat server', explainProbe(result, address));
         } else {
-            add('info', 'Voicechat server', 'This was not tested, because the page was not opened from the game.');
+            add('info', 'Voicechat server', 'Skipped, this page was not opened from the game');
         }
 
         const stun = await gather({ urls: stunUrls }, 'srflx');
         add(stun.found ? 'good' : 'bad', 'UDP', stun.found
-            ? 'UDP works, so direct connections are possible.'
-            : 'Your public address could not be found. A firewall or VPN is probably blocking UDP, so you need a TURN relay.');
+            ? 'Works, direct connections are possible'
+            : 'Could not find your public address. UDP is probably blocked by a firewall or VPN, so you need a TURN relay');
 
         if (!turnUrls.length) {
-            if (!address) {
-                add('info', 'TURN relay', 'This was not tested, because the page was not opened from the game.');
-            } else if (!connected) {
-                add('info', 'TURN relay', 'This was not tested, because the page is not connected to the voicechat server. Run the tests again once it is.');
-            } else {
-                add('info', 'TURN relay', 'The voicechat server did not offer a relay, so coturn is probably not set up on it. Players who can\'t connect directly won\'t hear each other.');
-            }
+            add('info', 'TURN relay', address ? 'Not tested. The voicechat server has none, or this page is not connected to it' : 'Skipped, this page was not opened from the game');
         }
         for (const url of turnUrls) {
-            const [, port, protocol] = url.match(/:(\d+)\?transport=(\w+)$/);
-            const name = `TURN relay (${protocol.toUpperCase()} port ${port})`;
             const login = (await getIceServers()).find((server) => urlsOf(server).includes(url));
             if (!login) {
-                add('bad', name, 'This was not tested, because the voicechat server did not send a login for the relay.');
+                add('bad', url, 'Lost the connection to the voicechat server, so there is no login to test it with');
                 continue;
             }
             const server = { ...login, urls: url };
             const { found, error } = await gather(server, 'relay');
             if (!found) {
-                add('bad', name, explainTurnError(error));
+                add('bad', server.urls, explainTurnError(error));
             } else if (await testRelayTraffic(server)) {
-                add('good', name, 'The login works, and traffic passes through the relay.');
+                add('good', server.urls, 'Login works and traffic passes through the relay');
             } else {
-                add('bad', name, 'The login works, but no traffic passes through the relay. The firewall or router of the server is probably blocking the UDP relay ports, see min-port and max-port in config/turnserver.conf.');
+                add('bad', server.urls, 'Login works but no traffic passes. Check the UDP relay port range in the firewall, external-ip if it is behind NAT, and denied-peer-ip');
             }
         }
     }
@@ -269,9 +256,9 @@ class DiagnosticsPanel {
         connection.addEventListener('peer_failed', ({ detail }) => problems.set(detail.userCode, detail.reason));
         on('status', 'info', ({ message }) => message);
         on('unreachable', 'bad', ({ reason }) => reason);
-        on('closed', 'bad', ({ reason }) => `The connection to the voicechat server was closed (${reason}).`);
-        on('peer_connected', 'good', ({ userCode, route }) => `Connected to ${userCode}. The route is ${route}.`);
-        on('peer_failed', 'bad', ({ userCode, reason }) => `Can't connect to ${userCode}. ${reason}`);
+        on('closed', 'bad', ({ reason }) => `Disconnected from the voicechat server: ${reason}`);
+        on('peer_connected', 'good', ({ userCode, route }) => `${userCode}: connected, ${route}`);
+        on('peer_failed', 'bad', ({ userCode, reason }) => `${userCode}: ${reason}`);
     }
 
     /** level is good, bad or info. A bad one opens the panel */
@@ -310,11 +297,11 @@ class DiagnosticsPanel {
                 entries.push({
                     level: ['connected', 'completed'].includes(pc.iceConnectionState) ? 'good' : 'info',
                     name,
-                    message: `state: ${pc.iceConnectionState}, route: ${route}, ping: ${ping}, audio packets: ${received} received and ${lost} lost`,
+                    message: `${pc.iceConnectionState}, ${route}, ping ${ping}, audio packets ${received} (${lost} lost)`,
                 });
             }
         }
-        return entries.length ? entries : [{ level: 'info', message: 'Nobody is in range.' }];
+        return entries.length ? entries : [{ level: 'info', message: 'Nobody in range' }];
     }
 
     async #renderPeers() {
@@ -331,14 +318,9 @@ class DiagnosticsPanel {
             this.resultsElement.append(DiagnosticsPanel.#line(result));
         };
         try {
-            await Diagnostics.runTests({
-                address: this.address,
-                connected: [...this.connections.keys()].some((connection) => connection.connected),
-                getIceServers: this.getIceServers,
-                onResult: add,
-            });
+            await Diagnostics.runTests(this.address, this.getIceServers, add);
         } catch (err) {
-            add({ level: 'bad', name: 'Tests', message: `The tests stopped early because of an error (${err.message}).` });
+            add({ level: 'bad', name: 'Tests stopped', message: err.message });
         } finally {
             this.runButton.disabled = false;
         }
@@ -347,9 +329,10 @@ class DiagnosticsPanel {
     // Plain text for bug reports. Has no IP addresses or session ids
     async #copyReport() {
         const format = (entry) => `[${entry.level}] ${DiagnosticsPanel.#text(entry)}`;
+        const results = this.results.map((result) => ({ ...result, name: result.name.replace(/^turns?:.*/, 'TURN') }));
         const report = [
             navigator.userAgent,
-            '', 'Tests', ...this.results.map(format),
+            '', 'Tests', ...results.map(format),
             '', 'Peers', ...(await this.#describePeers()).map(format),
             '', 'Events', ...this.events.map(format),
         ].join('\n');

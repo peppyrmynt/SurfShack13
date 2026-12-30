@@ -45,12 +45,12 @@ const panel = new DiagnosticsPanel(document.getElementById('diagnostics'), {
     getIceServers: () => (connections[0]?.connected ? connections[0].getIceServers() : VoiceConnection.ICE_SERVERS),
 });
 startButton.disabled = !sessions.length;
-startButton.textContent = sessions.length ? `start ${sessions.length} test players` : 'This page was not opened from the game, so only the tests below work.';
+startButton.textContent = sessions.length ? `start ${sessions.length} test players` : 'not opened from the game, only the tests below work';
 startButton.addEventListener('click', () => {
     try {
         startPlayers(); // on click, as browsers don't allow sound before one
         startButton.disabled = true;
     } catch (err) {
-        panel.log(`The test players could not be started (${err.message}).`, 'bad');
+        panel.log(`Could not start: ${err.message}`, 'bad');
     }
 });

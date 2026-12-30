@@ -24,9 +24,7 @@ public_ip="${7:-}"
 pid_file="$PWD/voicechat.pid"
 log_file="$PWD/voicechat.log"
 turn_log_file="$PWD/voicechat_turn.log"
-# In a TGS instance this is Configuration/GameStaticFiles/config/turnserver.conf
-turn_base_conf="config/turnserver.conf"
-# the above with the secret added
+# turnserver.conf with the secret added
 turn_conf="$PWD/voicechat_turn.conf"
 turn_pid_file="$PWD/voicechat_turn.pid"
 
@@ -104,26 +102,23 @@ turn_address_options() {
 	echo "--allowed-peer-ip=$local_ip"
 }
 
-# Runs node, and coturn next to it if it is installed and configured. coturn stops when node does.
+# Runs node, and coturn next to it if it is installed. coturn stops when node does.
 supervise() {
 	local node_options=() turn_options turn_secret
 	cd "$game_dir" || exit 1
-	if ! command -v turnserver >/dev/null; then
-		log "coturn is not installed, players who can't connect directly won't hear each other"
-	elif ! [ -r "$turn_base_conf" ]; then
-		# without its settings coturn would relay traffic for anyone
-		log "$turn_base_conf is missing, copy it from the repository. Not starting coturn, players who can't connect directly won't hear each other"
-	else
+	if command -v turnserver >/dev/null; then
 		mapfile -t turn_options < <(turn_address_options)
 		log "coturn options: ${turn_options[*]:-none, the public address is not known}"
 		# node signs logins with this, coturn checks them. Not passed as an option, as anyone on the machine can see those
 		turn_secret="$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')"
 		rm -f "$turn_conf"
-		(umask 077 && { cat "$turn_base_conf" && printf '\nstatic-auth-secret=%s\n' "$turn_secret"; } >"$turn_conf")
+		(umask 077 && { cat voicechat/turnserver.conf && echo "static-auth-secret=$turn_secret"; } >"$turn_conf")
 		keep_running coturn turnserver -c "$turn_conf" --listening-port="$turn_port" \
 			--pidfile="$turn_pid_file" --log-file=stdout "${turn_options[@]}" >"$turn_log_file" 2>&1 &
 		node_options=(--turn-port="$turn_port")
 		export TURN_SECRET="$turn_secret"
+	else
+		log "coturn is not installed, players who can't connect directly won't hear each other"
 	fi
 
 	keep_running node node voicechat/node/server/main.js --node-port="$node_port" --byond-port="$byond_port" --byond-pid="$dd_pid" "${node_options[@]}"
