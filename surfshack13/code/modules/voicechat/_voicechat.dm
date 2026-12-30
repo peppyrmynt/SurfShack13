@@ -23,6 +23,10 @@ SUBSYSTEM_DEF(voicechat)
 	var/list/userCode_room_map = alist()
 	// SS_INIT_NO_NEED still sets initialized to true, so we use this instead
 	var/actually_initialized = FALSE
+	/// Loopback port that node listens on for our messages. Node picks it, and tells us when it starts
+	var/node_socket_port
+	/// Why the last message to node could not be sent, empty if it was
+	var/last_send_error
 
 /datum/controller/subsystem/voicechat/Initialize()
 	. = ..()
@@ -56,6 +60,7 @@ SUBSYSTEM_DEF(voicechat)
 
 /// Has TGS start node and coturn, replacing them if they are already running.
 /datum/controller/subsystem/voicechat/proc/start_node()
+	node_socket_port = null // the new one picks another
 	var/byond_port = world.port
 	var/node_port = CONFIG_GET(number/port_voicechat)
 	var/pid = UNLINT(world.process)
@@ -96,7 +101,8 @@ SUBSYSTEM_DEF(voicechat)
 /datum/controller/subsystem/voicechat/fire()
 	send_locations()
 
-/datum/controller/subsystem/voicechat/proc/on_node_start()
+/datum/controller/subsystem/voicechat/proc/on_node_start(socket_port)
+	node_socket_port = socket_port
 	// node lost its sessions if it was restarted after a crash, so these can't be connected anymore
 	for(var/userCode in userCode_mob_map)
 		disconnect(userCode)

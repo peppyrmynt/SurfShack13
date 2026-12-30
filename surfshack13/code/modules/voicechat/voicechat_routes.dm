@@ -1,10 +1,11 @@
 //uncomment to show traffic
 // #define LOG_TRAFFIC
-#define VOICECHAT_LIB_PATH  "voicechat/pipes/unix/byondsocket"
+/// Built from voicechat/byondsocket, by PreCompile.sh on TGS
+#define VOICECHAT_LIB_PATH (world.system_type == UNIX ? "./libbyondsocket.so" : "byondsocket")
 
 /datum/controller/subsystem/voicechat/proc/test_library()
 	var/text = "hello word"
-	var/out = call_ext(VOICECHAT_LIB_PATH, "byond:Echo")(text)
+	var/out = call_ext(VOICECHAT_LIB_PATH, "echo")(text)
 	var/confirmed = (out == text)
 	return confirmed
 
@@ -23,7 +24,13 @@
 	#ifdef LOG_TRAFFIC
 	message_admins("BYOND: [json]")
 	#endif
-	call_ext(VOICECHAT_LIB_PATH, "byond:SendJSON")(json)
+	var/error = "it has not started yet"
+	if(node_socket_port)
+		error = call_ext(VOICECHAT_LIB_PATH, "send_json")("[node_socket_port]", json)
+	// locations are sent several times a second, don't repeat the same error for each
+	if(error && error != last_send_error)
+		log_world("Voicechat could not send to node: [error]")
+	last_send_error = error
 
 
 /datum/controller/subsystem/voicechat/proc/handle_topic(T, addr)
@@ -41,7 +48,7 @@
 	#endif
 
 	if(data["node_started"])
-		on_node_start()
+		on_node_start(data["node_started"])
 		return
 
 

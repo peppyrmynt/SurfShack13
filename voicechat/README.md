@@ -76,20 +76,21 @@ Files are sent to players with `browse_rsc`, so new ones also have to be added i
 
 On TGS, [PreCompile.sh](../tools/tgs_scripts/PreCompile.sh) builds the library and installs the node dependencies on every deployment, so you only need the packages from step 1. To do it by hand, run these **from the project root**:
 
-1. install **g++-multilib**, **make**, **npm** and **util-linux**
+1. install **gcc-multilib**, **npm** and **util-linux**, and [rust](https://rustup.rs) with the 32-bit target, because byond is 32-bit
 
     ```bash
-    sudo apt install g++-multilib make npm util-linux
+    sudo apt install gcc-multilib npm util-linux
+    rustup target add i686-unknown-linux-gnu
     ```
 
-2. build the **byondsocket.so** library, with the path to your byond install
+2. build the [byondsocket](byondsocket) library, and put it next to **librust_g.so**
 
     ```bash
-    make -C voicechat/pipes/unix BYOND_PATH=/path/to/byond/bin
+    (cd voicechat/byondsocket && cargo build --locked --release --target=i686-unknown-linux-gnu)
+    cp voicechat/byondsocket/target/i686-unknown-linux-gnu/release/libbyondsocket.so .
     ```
 
-    * to talk to node from byond I use [unix sockets](https://en.wikipedia.org/wiki/Unix_domain_socket) and so we make a simple library to send stuff through an existing socket from byond.
-    * the only thing stopping me from making this crossplatform, is that I couldnt figure out how to make socket DLL for windows.
+    * byondsocket sends messages from byond to node, over TCP on 127.0.0.1. Node picks a free port and tells the game when it starts, so there is nothing to configure and no port to open. Its functions are exported the same way as those of [rust-g](https://github.com/tgstation/rust-g)
 3. install the **node dependencies**. Node only handles signaling
 
     ```bash
@@ -97,15 +98,14 @@ On TGS, [PreCompile.sh](../tools/tgs_scripts/PreCompile.sh) builds the library a
     ```
 
 4. verify it worked
-    * to **test node**, run `node voicechat/node/server/main.js`. Don't do this while voicechat is running in the same directory, it takes over the socket
-    * if it worked it should run but with a message about missing arguments, and stop by itself after about 10 seconds
+    * to **test node**, run `node voicechat/node/server/main.js`
+    * if it worked it should print this line with another port, and then stop with an error, because it was not told the port of the game
 
         ```txt
-        socket server listening on byond_node.sock
-        Failed to send command: The "options" or "port" or "path" argument must be specified
+        listening for byond on 127.0.0.1:12345
         ```
 
-    * to **verify the library** you can do `ldd voicechat/pipes/unix/byondsocket.so`
+    * to **verify the library** you can do `ldd libbyondsocket.so`
     and it should return something along the lines of (with **different numbers**)
 
         ```txt
@@ -114,3 +114,24 @@ On TGS, [PreCompile.sh](../tools/tgs_scripts/PreCompile.sh) builds the library a
         libc.so.6 => /lib/i386-linux-gnu/libc.so.6 (0x1234567)
         /lib/ld-linux.so.2 (0x42069)
         ```
+
+### windows
+**this is vibecoded untested documentation, treat it with the same level of trust as the word of a schizophrenic**
+[Voicechat.sh](../tools/tgs_scripts/Voicechat.sh) only runs on linux, so this is just for development.
+
+1. install [rust](https://rustup.rs) with its Visual Studio build tools, and [node](https://nodejs.org)
+2. build the library, and put it next to **rust_g.dll**
+
+    ```bat
+    rustup target add i686-pc-windows-msvc
+    cd voicechat\byondsocket
+    cargo build --locked --release --target=i686-pc-windows-msvc
+    copy target\i686-pc-windows-msvc\release\byondsocket.dll ..\..
+    ```
+
+3. run `npm install` in `voicechat\node`
+4. start the game, then run node from the project root. The game prints the byond port, node port and DreamDaemon pid to use, in this order, after `start`
+
+    ```bat
+    node voicechat/node/server/main.js --byond-port=<byond port> --node-port=<node port> --byond-pid=<DreamDaemon pid>
+    ```

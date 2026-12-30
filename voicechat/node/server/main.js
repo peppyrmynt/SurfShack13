@@ -3,7 +3,7 @@ const minimist = require('minimist');
 const { once } = require('events');
 const { startWebSocketServer, disconnectAllClients } = require('./client/websocketServer.js');
 const { startByondServer } = require('./byond/ByondServer.js');
-const { sendJSON } = require('./byond/ByondCommunication.js');
+const { sendByondTopic } = require('./byond/ByondCommunication.js');
 const { startTurn } = require('./turn.js');
 const argv = minimist(process.argv.slice(2));
 const byondPort = argv['byond-port']
@@ -68,9 +68,10 @@ if (argv['turn-port']) startTurn(argv['turn-port'], process.env.TURN_SECRET);
 const { io, httpserver } = startWebSocketServer(byondPort, nodePort);
 const ByondServer = startByondServer(byondPort, io);
 
-// Tell byond once both servers accept connections. If either can't, this throws and we exit with an error.
+// Tell byond once both servers accept connections, and where to send its messages.
+// If any of this fails it throws and we exit with an error, so Voicechat.sh tries again.
 Promise.all([once(httpserver, 'listening'), once(ByondServer, 'listening')])
-    .then(() => sendJSON({ node_started: 1 }, byondPort));
+    .then(() => sendByondTopic('127.0.0.1', byondPort, JSON.stringify({ node_started: ByondServer.address().port })));
 
 
 process.on('SIGTERM', () => shutdown_function())
