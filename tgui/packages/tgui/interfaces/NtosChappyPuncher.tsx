@@ -24,6 +24,7 @@ type Upgrade = {
   level: number;
   max_level: number;
   cost: number;
+  discovered: BooleanLike;
   click_bonus: number;
   next_gain: number;
   retrofit_multiplier: number;
@@ -83,6 +84,15 @@ const productionMessages = {
 } as const;
 
 type Data = {
+  syndicate: BooleanLike;
+  takeover?: {
+    hits: number;
+    goal: number;
+    seconds?: number;
+    prompt?: string;
+    commands?: string[];
+    expired?: BooleanLike;
+  };
   available: BooleanLike;
   message?: string;
   balance: number;
@@ -1027,6 +1037,7 @@ function TrainingControls(props: {
       }
     }, 100);
   };
+  const targetName = data.syndicate ? 'NT Officer' : 'Chappy';
   const activeMech = [...upgrades]
     .reverse()
     .find((upgrade) => upgrade.level > 0);
@@ -1048,7 +1059,11 @@ function TrainingControls(props: {
                     <div
                       className={
                         'Chappy__bag Chappy__bag--' +
-                        (data.golden_seconds ? 'gold' : props.bag)
+                        (data.golden_seconds
+                          ? 'gold'
+                          : data.syndicate
+                            ? 'blacksite'
+                            : props.bag)
                       }
                     >
                       <DmIcon
@@ -1063,6 +1078,21 @@ function TrainingControls(props: {
                           <Icon name="bullseye" color="average" size={2} />
                         }
                       />
+                      {!!data.syndicate && (
+                        <div
+                          className={
+                            'Chappy__officer' +
+                            (punchFrame ? ' Chappy__officer--hit' : '')
+                          }
+                        >
+                          <DmIcon
+                            icon="icons/mob/landmarks.dmi"
+                            icon_state="Security Officer"
+                            width="44px"
+                            height="44px"
+                          />
+                        </div>
+                      )}
                     </div>
                     {!!data.peel_seconds && (
                       <Box position="absolute" left="0" top="0">
@@ -1085,7 +1115,11 @@ function TrainingControls(props: {
                 {activeMech?.name || 'Training manipulator'}
               </Box>
               <Box color="average" fontSize="11px" textAlign="center">
-                {props.revenge ? 'HOSTILE: Chappy' : 'Target: Chappy'}
+                {data.syndicate
+                  ? 'Simulated NT Officer'
+                  : props.revenge
+                    ? 'HOSTILE: Chappy'
+                    : 'Target: Chappy'}
               </Box>
             </Stack.Item>
           </Stack>
@@ -1142,17 +1176,18 @@ function TrainingControls(props: {
       </Stack>
       {data.taunt && (
         <Box italic color="label">
-          Chappy: “{data.taunt}”
+          {targetName}: “{data.taunt}”
         </Box>
       )}
       {!!data.golden_seconds && (
         <Box color="yellow" bold>
-          Golden Chappy · ×3 manual punches · {data.golden_seconds}s
+          Golden {targetName} · ×3 manual punches · {data.golden_seconds}s
         </Box>
       )}
       {!!data.peel_seconds && (
         <Box color="yellow">
-          Click the peel on Chappy for +25% automation · {data.peel_seconds}s
+          Click the peel on {targetName} for +25% automation ·{' '}
+          {data.peel_seconds}s
         </Box>
       )}
       {!!data.clown_seconds && (
@@ -1182,7 +1217,7 @@ function TrainingControls(props: {
         onClick={punch}
       >
         {can_punch
-          ? 'Punch Chappy (+' + format(per_click) + ')'
+          ? 'Punch ' + targetName + ' (+' + format(per_click) + ')'
           : manual_clicks_remaining === 0
             ? 'Manual punch limit reached'
             : 'Manual controls disabled'}
@@ -1219,6 +1254,73 @@ function TrainingControls(props: {
       <PunchMilestone earned={data.lifetime_earned} />
       <TrainingTip />
     </>
+  );
+}
+
+function MechHangar() {
+  const { data } = useBackend<Data>();
+  const mechs = data.upgrades.filter((item) => !item.click_bonus);
+  const found = mechs.filter((item) => item.discovered).length;
+  return (
+    <Section title={'Mech Hangar · ' + found + '/' + mechs.length}>
+      <div className="Chappy__hangar">
+        {mechs.map((mech) => (
+          <div className="Chappy__bay" key={mech.id}>
+            <div className={mech.discovered ? undefined : 'Chappy__silhouette'}>
+              <EquipmentSprite id={mech.id} size={48} />
+            </div>
+            {mech.discovered ? mech.name : '???'}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function HostileTakeover() {
+  const { act, data } = useBackend<Data>();
+  const drill = data.takeover;
+  if (!drill) {
+    return null;
+  }
+  return (
+    <Section title="Hostile Takeover" buttons={<Icon name="user-secret" />}>
+      {drill.hits === drill.goal ? (
+        <Box bold color="yellow">
+          <Icon name="medal" /> Bridge seized · Syndicate Operative badge earned
+          for this shift.
+        </Box>
+      ) : drill.seconds ? (
+        <>
+          <Box bold mb={1}>
+            Order: {drill.prompt} · {drill.hits}/{drill.goal} · {drill.seconds}s
+          </Box>
+          {drill.commands?.map((command) => (
+            <Button
+              key={command}
+              disabled={!!data.saving}
+              onClick={() => act('takeover', { command })}
+            >
+              {command}
+            </Button>
+          ))}
+          <Box color="label">A wrong order resets your streak.</Box>
+        </>
+      ) : (
+        <>
+          <Box mb={1}>
+            Follow {drill.goal} simulated orders in a row within 20 seconds.
+            Earn a shift-only badge. No cores or Doubloons.
+          </Box>
+          <Button
+            disabled={!!data.saving}
+            onClick={() => act('takeover', { command: 'start' })}
+          >
+            {drill.expired ? 'Time expired · Retry' : 'Begin takeover'}
+          </Button>
+        </>
+      )}
+    </Section>
   );
 }
 
@@ -1278,10 +1380,17 @@ export function NtosChappyPuncher() {
     <NtosWindow width={440} height={650}>
       <NtosWindow.Content
         scrollable
-        className={'Chappy Chappy--' + (revenge ? 'revenge' : panel.id)}
+        className={
+          'Chappy Chappy--' +
+          (data.syndicate ? 'emag' : revenge ? 'revenge' : panel.id)
+        }
       >
         <Section
-          title="Slappy Chappy Autoclicker TM"
+          title={
+            data.syndicate
+              ? 'Slappy Chappy: Syndicate Edition'
+              : 'Slappy Chappy Autoclicker TM'
+          }
           buttons={<Box color="label">Rank {prestige_rank}</Box>}
         >
           {prestige_rank >= 100 && (
@@ -1362,14 +1471,22 @@ export function NtosChappyPuncher() {
         {tab === 'Prestige' && (
           <>
             <PrestigePanel earned={run_earned} />
-            <Appearance
-              bag={bag.id}
-              panel={panel.id}
-              setBag={setBagChoice}
-              setPanel={setPanelChoice}
-            />
+            {data.syndicate ? (
+              <Section title="Blacksite training bag">
+                Officer decoy and blood-red display locked to this PDA. Standard
+                cosmetics remain available on unmodified PDAs.
+              </Section>
+            ) : (
+              <Appearance
+                bag={bag.id}
+                panel={panel.id}
+                setBag={setBagChoice}
+                setPanel={setPanelChoice}
+              />
+            )}
           </>
         )}
+        {tab === 'Drills' && <HostileTakeover />}
         {tab === 'Drills' && (
           <Section title="CentCom certification drills">
             {!!currentHunt && (
@@ -1443,6 +1560,7 @@ export function NtosChappyPuncher() {
         )}
         {tab === 'Records' && (
           <>
+            <MechHangar />
             <Section title="NT personnel training records">
               <Box>
                 Lifetime punches generated: {format(lifetime_earned)}

@@ -15,6 +15,7 @@
 #define CHAPPY_PUNCHER_MAX_CORES 10000
 #define CHAPPY_PUNCHER_OVERCLOCK_CHARGE 100
 #define CHAPPY_PUNCHER_HUNT_DURATION (60 SECONDS)
+#define CHAPPY_PUNCHER_TAKEOVER_GOAL 6
 #define CHAPPY_PUNCHER_RETROFIT_STEP 5
 #define CHAPPY_PUNCHER_MAX_RETROFITS 3
 /// Bound the number of in-flight periodic SQL checkpoints.
@@ -80,6 +81,9 @@
 	running_profile = null
 	return ..()
 
+/datum/computer_file/program/chappy_puncher/proc/syndicate_edition()
+	return istype(computer, /obj/item/modular_computer/pda) && (computer.obj_flags & EMAGGED)
+
 /datum/computer_file/program/chappy_puncher/ui_data(mob/user)
 	var/list/data = list("available" = FALSE)
 	var/datum/chappy_puncher_profile/profile = get_profile(user)
@@ -94,6 +98,9 @@
 	var/pwr_bonus = profile.pwr_game_bonus(user)
 	var/boxing_bonus = profile.boxing_bonus(user)
 	data["available"] = TRUE
+	data["syndicate"] = syndicate_edition()
+	if(data["syndicate"])
+		data["takeover"] = profile.takeover_data()
 	data["balance"] = profile.balance
 	if(profile.mining_id)
 		data["mining_id"] = profile.mining_id
@@ -107,7 +114,7 @@
 	if(!COOLDOWN_FINISHED(profile, clown_boost))
 		data["clown_seconds"] = ceil(COOLDOWN_TIMELEFT(profile, clown_boost) / (1 SECONDS))
 	if(!COOLDOWN_FINISHED(profile, taunt_window))
-		data["taunt"] = profile.taunt
+		data["taunt"] = data["syndicate"] ? profile.officer_taunt : profile.taunt
 	data["balance_cap"] = CHAPPY_PUNCHER_MAX_BALANCE
 	data["per_click"] = profile.click_value(gaming_level, pwr_bonus, boxing_bonus)
 	data["critical_chance"] = profile.critical_chance(user)
@@ -183,7 +190,7 @@
 	if(!profile?.loaded)
 		return FALSE
 	// Only known button actions can produce the nearby console typing sound.
-	var/static/list/sound_actions = list("button_sound", "punch", "mine", "peel", "claim_anomaly", "overclock", "start_hunt", "retreat", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge")
+	var/static/list/sound_actions = list("button_sound", "takeover", "punch", "mine", "peel", "claim_anomaly", "overclock", "start_hunt", "retreat", "buy", "prestige", "buy_perk", "start_challenge", "claim_challenge", "abandon_challenge")
 	if(action in sound_actions)
 		if(COOLDOWN_FINISHED(profile, typing_cooldown))
 			COOLDOWN_START(profile, typing_cooldown, 0.1 SECONDS)
@@ -192,6 +199,8 @@
 		return FALSE
 
 	switch(action)
+		if("takeover")
+			return syndicate_edition() && profile.play_takeover(params["command"])
 		if("button_sound")
 			// Local tab and quantity controls have no server state to refresh.
 			return FALSE
@@ -278,6 +287,12 @@
 	COOLDOWN_DECLARE(peel_window)
 	COOLDOWN_DECLARE(clown_boost)
 	var/taunt
+	var/officer_taunt
+	/// Standalone simulation. Never enters the certification or reward tables.
+	var/static/list/takeover_commands = list("Jam comms", "Spoof ID", "Breach bridge")
+	var/takeover_prompt
+	var/takeover_hits = 0
+	COOLDOWN_DECLARE(takeover_timer)
 	COOLDOWN_DECLARE(taunt_window)
 	COOLDOWN_DECLARE(taunt_cooldown)
 	var/anomaly_countdown
@@ -320,6 +335,8 @@
 	COOLDOWN_DECLARE(gaming_xp_cooldown)
 	COOLDOWN_DECLARE(gaming_signal_cooldown)
 	var/list/levels = list()
+	/// At most one entry per known chassis, retained across run resets.
+	var/list/discovered_mechs = list()
 	/// Exact run total split into whole millions and a remainder below a million.
 	/// BYOND floats cannot count individual punches precisely above 2^24.
 	var/run_earned = 0
@@ -385,7 +402,7 @@
 		"bubblegum" = list("name" = "Total Ash-Walker Death", "description" = "Defeat all four Lavaland bosses in one shift."),
 		"revenge" = list("name" = "I Think I've Had Enough Of This Game", "description" = "Defeat Chappy's Revenge after all four Lavaland bosses in one shift."),
 		"challenge" = list("name" = "NT Certification", "description" = "Complete a challenge."),
-		"all_challenges" = list("name" = "Surf Shack: The Movie", "description" = "Complete every challenge."),
+		"all_challenges" = list("name" = "Surf Shack: The Movie", "description" = "Complete every CentCom certification drill."),
 	)
 
 /datum/chappy_puncher_profile/New()
@@ -752,6 +769,7 @@
 	if(!gain(value))
 		return FALSE
 	if(COOLDOWN_FINISHED(src, taunt_cooldown) && prob(4))
+		officer_taunt = pick("Your uplink receipt is still showing.", "That punch cost you how many telecrystals?", "Dispatch, the operative is fighting a hologram.", "Nice disguise. Shame about the red jumpsuit.")
 		taunt = pick("Have you considered doing your actual job?", "The captain is paying you for this?", "I've been hit harder by a maintenance drone.", "I'm reporting you to Personnel.", "Please stop. I have two smaller punching bags.", "Is that all Robotics could afford?")
 		COOLDOWN_START(src, taunt_window, 4 SECONDS)
 		COOLDOWN_START(src, taunt_cooldown, 30 SECONDS)
@@ -790,6 +808,36 @@
 		bulk_quotes["max"] = quote
 	return quote
 
+/datum/chappy_puncher_profile/proc/takeover_data()
+	var/list/result = list("hits" = takeover_hits, "goal" = CHAPPY_PUNCHER_TAKEOVER_GOAL)
+	if(!COOLDOWN_FINISHED(src, takeover_timer))
+		result["seconds"] = ceil(COOLDOWN_TIMELEFT(src, takeover_timer) / (1 SECONDS))
+		result["prompt"] = takeover_prompt
+		result["commands"] = takeover_commands
+	else if(takeover_prompt)
+		result["expired"] = TRUE
+	return result
+
+/datum/chappy_puncher_profile/proc/play_takeover(command)
+	if(!loaded || saving || !istext(command) || takeover_hits >= CHAPPY_PUNCHER_TAKEOVER_GOAL || !COOLDOWN_FINISHED(src, action_cooldown))
+		return FALSE
+	if(command == "start")
+		if(!COOLDOWN_FINISHED(src, takeover_timer))
+			return FALSE
+		takeover_hits = 0
+		COOLDOWN_START(src, takeover_timer, 20 SECONDS)
+	else
+		if(COOLDOWN_FINISHED(src, takeover_timer) || !(command in takeover_commands))
+			return FALSE
+		takeover_hits = command == takeover_prompt ? takeover_hits + 1 : 0
+	COOLDOWN_START(src, action_cooldown, 0.2 SECONDS)
+	if(takeover_hits >= CHAPPY_PUNCHER_TAKEOVER_GOAL)
+		COOLDOWN_RESET(src, takeover_timer)
+		takeover_prompt = null
+	else
+		takeover_prompt = pick(takeover_commands - takeover_prompt)
+	return TRUE
+
 /datum/chappy_puncher_profile/proc/buy_upgrade(upgrade_id, quantity = null)
 	if(!loaded || saving || !istext(upgrade_id) || !(upgrade_id in upgrade_specs) || !COOLDOWN_FINISHED(src, action_cooldown))
 		return FALSE
@@ -812,6 +860,8 @@
 		return FALSE
 	balance -= quote["total"]
 	levels[upgrade_id] += quote["count"]
+	if(upgrade_specs[upgrade_id]["passive"])
+		discovered_mechs |= upgrade_id
 	dirty = TRUE
 	refresh_achievements()
 	return TRUE
@@ -832,6 +882,7 @@
 		upgrade_quote(upgrade_id, max_upgrade_level(upgrade_id), quotes)
 		data += list(list(
 			"id" = upgrade_id,
+			"discovered" = (upgrade_id in discovered_mechs),
 			"name" = spec["name"],
 			"level" = levels[upgrade_id],
 			"max_level" = max_upgrade_level(upgrade_id),
@@ -901,6 +952,7 @@
 	reset_run(100 * perk_levels["launch_kit"])
 	// A pilot who spent their last manual click can still rebuild this shift.
 	levels["loader"] = 1
+	discovered_mechs |= "loader"
 	refresh_achievements()
 	save_profile()
 	if(account_ckey && !loaded)
@@ -941,6 +993,7 @@
 	reset_run(challenge_specs[challenge_id]["seed"])
 	if(challenge_id == "low_power" || challenge_id == "syndicate_test")
 		levels["fabricator"] = 1
+		discovered_mechs |= "fabricator"
 	refresh_achievements()
 	return TRUE
 
@@ -1149,6 +1202,15 @@
 		if(!normal_backup)
 			return FALSE
 		challenge_id = saved_data["challenge_id"]
+	// Backfill current and paused fleets from saves predating the hangar.
+	var/list/saved_mechs = saved_data["hangar"]
+	var/list/paused_levels = normal_backup ? normal_backup["levels"] : null
+	discovered_mechs = list()
+	for(var/id in upgrade_specs)
+		if(!upgrade_specs[id]["passive"])
+			continue
+		if(levels[id] || (paused_levels && paused_levels[id]) || (islist(saved_mechs) && (id in saved_mechs)) || ("full_fleet" in achievements))
+			discovered_mechs += id
 	return TRUE
 
 /// The JSON stores one current snapshot, not per-click or per-round history.
@@ -1162,6 +1224,7 @@
 	saved_data["perk_levels"] = perk_levels
 	saved_data["completed_challenges"] = completed_challenges
 	saved_data["achievements"] = achievements
+	saved_data["hangar"] = discovered_mechs
 	saved_data["challenge_id"] = challenge_id
 	saved_data["normal_backup"] = normal_backup
 	return json_encode(saved_data)
@@ -1503,6 +1566,7 @@
 #undef CHAPPY_PUNCHER_PRESTIGE_DOUBLOONS
 #undef CHAPPY_PUNCHER_OVERCLOCK_CHARGE
 #undef CHAPPY_PUNCHER_HUNT_DURATION
+#undef CHAPPY_PUNCHER_TAKEOVER_GOAL
 #undef CHAPPY_PUNCHER_RETROFIT_STEP
 #undef CHAPPY_PUNCHER_MAX_RETROFITS
 #undef CHAPPY_PUNCHER_CHECKPOINT_BATCH
