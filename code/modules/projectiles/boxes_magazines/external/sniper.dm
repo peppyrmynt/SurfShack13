@@ -40,3 +40,12 @@
 	desc = "An extremely fast sniper round able to pretty much instantly shoot through something."
 	base_icon_state = "marksman"
 	ammo_type = /obj/item/ammo_casing/p50/marksman
+
+/obj/item/ammo_box/magazine/lahtimagazine
+	name = "Lahti sniper rounds (20x138mm)"
+	desc = "A magazine of 20x138mm rounds."
+	icon_state = ".50mag"
+	base_icon_state = ".50mag"
+	ammo_type = /obj/item/ammo_casing/mm20x138
+	max_ammo = 9
+	caliber = CALIBER_50BMG
