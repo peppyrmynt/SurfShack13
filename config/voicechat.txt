@@ -1,10 +1,14 @@
-##uncomment to enable voicechat
-enable_voicechat
+## Turns on voicechat. Comment out to disable it.
+## Default: off
+ENABLE_VOICECHAT
 
-##what port to use for node connections. ensure this port is open.
-port_voicechat 3000
+## The port that players' browsers use to connect to the voicechat server (node). Open it for TCP.
+## Can be 1024 to 65535.
+## Default: 3000
+PORT_VOICECHAT 3000
 
-##what port to use for coturn, which relays audio for players who can't connect directly.
-##ensure this port is open for UDP and TCP
-##and UDP 49152-65535 as well.
-port_voicechat_turn 3478
+## The port of the TURN relay (coturn), which relays audio for players who can't connect to each other directly.
+## Open it for both UDP and TCP. The relay also needs the UDP ports set in turnserver.conf, 49152 to 65535 by default.
+## Only used if coturn is installed. All other settings of the relay are in turnserver.conf.
+## Default: 3478
+PORT_VOICECHAT_TURN 3478

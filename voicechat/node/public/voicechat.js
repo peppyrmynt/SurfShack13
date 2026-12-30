@@ -334,7 +334,7 @@ function playPeer(userCode, stream) {
     updateVolumes();
     audio.play().catch((err) => {
         if (err.name !== 'NotAllowedError') return; // it was just removed again
-        diagnosticsPanel.log('The browser blocked sound until you click the page', 'bad');
+        diagnosticsPanel.log('The browser blocks sound until you click the page.', 'bad');
         updateStatus('Click anywhere on this page to hear others');
         document.addEventListener('click', () => {
             audioElements.forEach((element) => element.play().catch(() => {}));
@@ -355,7 +355,7 @@ function setupConnectionHandlers() {
     on('status', ({ message }) => {
         updateStatus(message === 'Connected successfully' && micError ? micError : message);
     });
-    on('unreachable', ({ reason }) => updateStatus(`${reason}. Retrying...`));
+    on('unreachable', ({ reason }) => updateStatus(`${reason} Retrying...`));
     on('peers', (peers) => {
         distances = peers;
         updateVolumes();
@@ -363,13 +363,13 @@ function setupConnectionHandlers() {
     });
     on('track', ({ userCode, stream }) => playPeer(userCode, stream));
     on('peer_removed', ({ userCode }) => stopPeer(userCode));
-    on('peer_failed', ({ userCode, reason }) => updateStatus(`Can't connect to ${userCode}: ${reason}`));
+    on('peer_failed', ({ userCode, reason }) => updateStatus(`Can't connect to ${userCode}. ${reason}`));
     on('closed', ({ reason }) => {
         toggleRoomStatus(false);
         if (localStream) localStream.getTracks().forEach(track => track.stop());
         // the server already said why if it disconnected us
         if (reason !== 'io server disconnect') {
-            updateStatus(`Lost the connection to the server (${reason}). Join again from the game`);
+            updateStatus(`The connection to the voicechat server was lost (${reason}). Join again from the game.`);
         }
     });
     on('command', ({ name, data }) => {
@@ -434,7 +434,7 @@ async function init() {
         getIceServers: () => (connection?.connected ? connection.getIceServers() : VoiceConnection.ICE_SERVERS),
     });
     if (!sessionId || !socket_address) {
-        updateStatus('Not opened from the game, only the diagnostics below work');
+        updateStatus('This page was not opened from the game, so only the diagnostics below work.');
         return;
     }
     connection = new VoiceConnection({ address: socket_address, sessionId });
