@@ -1,6 +1,6 @@
 // Simple app meant to test tgstation's TGS integration given a fresh TGS install with the default account
 //
-// Args: Repository Owner/Name, TGS instance path, TGS API port, Pushed commit hash (For access to .tgs.yml, scripts and static files), GitHub Token, (OPTIONAL) PR Number
+// Args: Repository Owner/Name, TGS instance path, TGS API port, Pushed commit hash (For .tgs.yml access), GitHub Token, (OPTIONAL) PR Number
 
 using System.Reflection;
 using System.Text;
@@ -259,9 +259,9 @@ try
 		}
 		else
 		{
-			// by ref, so config files that are not on master yet are there too
+			// not by ref here as we are relying on master being not broken
 			Console.WriteLine($"Enumerating repo path {staticFile.Name}...");
-			var repositoryFilesToUpload = new Queue<RepositoryContent>(await gitHubClient.Repository.Content.GetAllContentsByRef(repoOwner, repoName, staticFile.Name, pushedCommitHash));
+			var repositoryFilesToUpload = new Queue<RepositoryContent>(await gitHubClient.Repository.Content.GetAllContents(repoOwner, repoName, staticFile.Name));
 			while (repositoryFilesToUpload.Count != 0)
 			{
 				var repositoryFileToUpload = repositoryFilesToUpload.Dequeue();
@@ -269,7 +269,7 @@ try
 				{
 					// serial because easier to track errors
 					Console.WriteLine($"Transferring {repositoryFileToUpload.Path}...");
-					var fileContent = await gitHubClient.Repository.Content.GetRawContentByRef(repoOwner, repoName, repositoryFileToUpload.Path, pushedCommitHash);
+					var fileContent = await gitHubClient.Repository.Content.GetRawContent(repoOwner, repoName, repositoryFileToUpload.Path);
 					using var memoryStream = new MemoryStream(fileContent);
 					await instanceClient.Configuration.Write(new ConfigurationFileRequest
 					{
@@ -281,7 +281,7 @@ try
 				else
 				{
 					Console.WriteLine($"Enumerating repo path {repositoryFileToUpload.Path}...");
-					var additionalFiles = await gitHubClient.Repository.Content.GetAllContentsByRef(repoOwner, repoName, repositoryFileToUpload.Path, pushedCommitHash);
+					var additionalFiles = await gitHubClient.Repository.Content.GetAllContents(repoOwner, repoName, repositoryFileToUpload.Path);
 					foreach (var additionalFile in additionalFiles)
 						repositoryFilesToUpload.Enqueue(additionalFile);
 				}

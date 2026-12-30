@@ -20,8 +20,6 @@ on:
     - 'tools/ci/test_voicechat_tgs.sh'
     - 'surfshack13/code/modules/voicechat/**'
     - 'voicechat/**'
-    - 'config/voicechat.txt'
-    - 'config/turnserver.conf'
   pull_request:
     branches:
     - master
@@ -40,8 +38,6 @@ on:
     - 'tools/ci/test_voicechat_tgs.sh'
     - 'surfshack13/code/modules/voicechat/**'
     - 'voicechat/**'
-    - 'config/voicechat.txt'
-    - 'config/turnserver.conf'
   merge_group:
     branches:
     - master
