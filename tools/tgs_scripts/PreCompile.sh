@@ -39,29 +39,33 @@ if [ ! -d "dreamluau" ]; then
 	echo "Cloning dreamluau..."
 	git clone https://github.com/tgstation/dreamluau
 	cd dreamluau
-	~/.cargo/bin/rustup target add i686-unknown-linux-gnu
 else
 	echo "Fetching dreamlaua..."
 	cd dreamluau
 	git fetch
-	~/.cargo/bin/rustup target add i686-unknown-linux-gnu
 fi
 
 echo "Deploying Dreamlaua..."
 git checkout "$DREAMLUAU_VERSION"
-env PKG_CONFIG_ALLOW_CROSS=1 ~/.cargo/bin/cargo build --ignore-rust-version --release --target=i686-unknown-linux-gnu
+# only dreamluau needs the older compiler, rust-g keeps using the default one
+~/.cargo/bin/rustup toolchain install "$DREAMLUAU_RUST_VERSION" --profile minimal --target i686-unknown-linux-gnu
+env PKG_CONFIG_ALLOW_CROSS=1 ~/.cargo/bin/cargo "+$DREAMLUAU_RUST_VERSION" build --locked --release --target=i686-unknown-linux-gnu
 mv target/i686-unknown-linux-gnu/release/libdreamluau.so "$1/libdreamluau.so"
 cd ..
+
+# build byondsocket, voicechat uses it to talk to node
+echo "Deploying byondsocket..."
+cd "$1/voicechat/byondsocket"
+~/.cargo/bin/rustup target add i686-unknown-linux-gnu
+# build outside of the game directory, so the next deployment can reuse it
+~/.cargo/bin/cargo build --locked --release --target=i686-unknown-linux-gnu --target-dir "$original_dir/byondsocket"
+mv "$original_dir/byondsocket/i686-unknown-linux-gnu/release/libbyondsocket.so" "$1/libbyondsocket.so"
+cd "$original_dir"
 
 # compile tgui
 echo "Compiling tgui..."
 cd "$1"
 env TG_BOOTSTRAP_CACHE="$original_dir" TG_BOOTSTRAP_NODE_LINUX=1 CBT_BUILD_MODE="TGS" tools/bootstrap/node tools/build/build.js
-
-# voice chat shit
-echo "Building socket lib..."
-cd $1/voicechat/pipes/unix
-make TGS_INSTANCE_ROOT=$TGS_INSTANCE_ROOT BYOND_VERSION=$3
 
 echo "installing node dependencies.."
 cd $1/voicechat/node

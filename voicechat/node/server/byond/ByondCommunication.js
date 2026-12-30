@@ -7,7 +7,7 @@ function formatData(data) {
 
 function buildPacket(data) {
     const formattedData = formatData(data);
-    const dataLength = formattedData.length;
+    const dataLength = Buffer.byteLength(formattedData);
     const remainingSize = dataLength + 6; // Length field value: type (1) + padding (4) + data + null (1)
 
     if (remainingSize > 65535) {
@@ -24,7 +24,8 @@ function buildPacket(data) {
     return Buffer.concat([header, queryBuffer, nullBuffer]);
 }
 
-function sendByondTopic(host, port, data, timeout = 5000) {
+// Byond can take a while to answer when it lags, or while the game is loading
+function sendByondTopic(host, port, data, timeout = 60000) {
     return new Promise((resolve, reject) => {
         if (typeof data !== 'string') {
             reject(new Error('Data must be a string'));
@@ -51,11 +52,11 @@ function sendByondTopic(host, port, data, timeout = 5000) {
         });
 
         client.connect(port, host, () => {
-            client.write(packet, () => {
-                client.end(); 
-                resolve();
-            });
+            client.write(packet);
         });
+        // Byond can drop the message if we disconnect before it answers
+        client.on('data', () => client.end());
+        client.on('close', () => resolve());
     });
 }
 
@@ -68,4 +69,4 @@ async function sendJSON(data, byondPort) {
     }
 }
 
-module.exports = { sendJSON };
+module.exports = { sendJSON, sendByondTopic };

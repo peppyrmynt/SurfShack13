@@ -3,3 +3,8 @@ enable_voicechat
 
 ##what port to use for node connections. ensure this port is open.
 port_voicechat 3000
+
+##what port to use for coturn, which relays audio for players who can't connect directly.
+##ensure this port is open for UDP and TCP
+##and UDP 49152-65535 as well.
+port_voicechat_turn 3478

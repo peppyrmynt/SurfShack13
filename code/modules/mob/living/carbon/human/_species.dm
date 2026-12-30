@@ -429,10 +429,10 @@ GLOBAL_LIST_EMPTY(features_by_species)
 
 	human_who_gained_species.living_flags &= ~STOP_OVERLAY_UPDATE_BODY_PARTS
 	//surfshack start
-	if(voice_chat_room_on_gain)
-		human_who_gained_species.voice_chat_room =  voice_chat_room_on_gain
-	if(set_voice_icon_state)
-		human_who_gained_species.voice_icon_state = set_voice_icon_state
+	// back to the default if this species has none, or they would keep the one of their old species
+	human_who_gained_species.voice_chat_room = voice_chat_room_on_gain || initial(human_who_gained_species.voice_chat_room)
+	human_who_gained_species.voice_icon_state = set_voice_icon_state || initial(human_who_gained_species.voice_icon_state)
+	SEND_SIGNAL(human_who_gained_species, COMSIG_MOB_VOICE_ROOM_CHANGED)
 /**
  * Proc called when a carbon is no longer this species.
  *

@@ -1,20 +1,22 @@
 const { execSync } = require('child_process');
 const minimist = require('minimist');
-const fs = require('fs')
+const { once } = require('events');
 const { startWebSocketServer, disconnectAllClients } = require('./client/websocketServer.js');
 const { startByondServer } = require('./byond/ByondServer.js');
-const {startTurnServer} = require('./turn.js')
+const { sendByondTopic } = require('./byond/ByondCommunication.js');
+const { startTurn } = require('./turn.js');
 const argv = minimist(process.argv.slice(2));
 const byondPort = argv['byond-port']
 const nodePort = argv['node-port']
 const byondPID = argv['byond-pid']
 
-const nodePidPath = 'node.pid'
+let shuttingDown = false;
 
+// Must exit with code 0, Voicechat.sh restarts us on anything else
 const shutdown_function = () => {
-    fs.unlinkSync(nodePidPath)
+    if (shuttingDown) return;
+    shuttingDown = true;
     disconnectAllClients(io);
-    turnServer.stop()
     io.close(() => {
         httpserver.close(() => {
             ByondServer.close(() => {
@@ -59,11 +61,17 @@ function monitorParentProcess(shutdown_function) {
 
 monitorParentProcess(shutdown_function);
 
+// Voicechat.sh only passes this if coturn is installed
+if (argv['turn-port']) startTurn(argv['turn-port'], process.env.TURN_SECRET);
+
 // Start servers
 const { io, httpserver } = startWebSocketServer(byondPort, nodePort);
-const ByondServer = startByondServer(byondPort, io, shutdown_function);
-const turnServer = startTurnServer()
-fs.writeFileSync(nodePidPath, process.pid.toString());
+const ByondServer = startByondServer(byondPort, io);
+
+// Tell byond once both servers accept connections, and where to send its messages.
+// If any of this fails it throws and we exit with an error, so Voicechat.sh tries again.
+Promise.all([once(httpserver, 'listening'), once(ByondServer, 'listening')])
+    .then(() => sendByondTopic('127.0.0.1', byondPort, JSON.stringify({ node_started: ByondServer.address().port })));
 
 
 process.on('SIGTERM', () => shutdown_function())

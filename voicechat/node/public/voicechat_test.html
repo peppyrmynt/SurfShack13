@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Voice Chat Test Players</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="socketio.js"></script>
+    <script src="diagnostics.js" defer></script>
+    <script src="voice_connection.js" defer></script>
+    <script src="voicechat_test.js" defer></script>
+    <style>
+        body { width: 700px; margin: 8px; color: var(--font_color); }
+    </style>
+</head>
+<body>
+    <!-- Opened by the "Add Voicechat Test Players" admin verb -->
+    <p>Each test player sends beeps instead of a microphone. Join voicechat normally in another window to hear them.</p>
+    <p><label><input id="relay_only" type="checkbox"> only connect through the TURN relay</label></p>
+    <button id="start">start test players</button>
+    <details id="diagnostics" open><summary>connection diagnostics</summary></details>
+</body>
+</html>

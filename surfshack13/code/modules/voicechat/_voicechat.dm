@@ -1,4 +1,6 @@
-#define NODE_SERVER_PATH "voicechat/node/server/main.js"
+/// TGS custom event, runs tools/tgs_scripts/Voicechat.sh
+#define VOICECHAT_TGS_EVENT "Voicechat"
+
 SUBSYSTEM_DEF(voicechat)
 	name = "Voice Chat"
 	/// faster tick times means smoother proximity. If machine is lagging, increase.
@@ -8,7 +10,10 @@ SUBSYSTEM_DEF(voicechat)
 	runlevels = RUNLEVEL_GAME|RUNLEVEL_POSTGAME
 	//userCodes associated thats been fully confirmed - browser paired and mic perms on
 	var/list/vc_clients = list()
-	//userCode to clientRef
+	// Every session has a userCode and the mob it speaks for, see create_session
+	var/list/userCode_mob_map = alist()
+	var/list/mob_userCode_map = alist()
+	// Sessions of players also have a client, which can switch to another mob
 	var/list/userCode_client_map = alist()
 	var/list/client_userCode_map = alist()
 	//change with add_rooms and remove_rooms.
@@ -16,12 +21,12 @@ SUBSYSTEM_DEF(voicechat)
 	var/list/room_has_proximity = alist()
 	// usercode to room
 	var/list/userCode_room_map = alist()
-	// usercode to mob, only really used for the overlays
-	var/list/userCode_mob_map = alist()
-	// mob to client map, needed for tracking switched mobs
-	var/list/mob_client_map = alist()
 	// SS_INIT_NO_NEED still sets initialized to true, so we use this instead
 	var/actually_initialized = FALSE
+	/// Loopback port that node listens on for our messages. Node picks it, and tells us when it starts
+	var/node_socket_port
+	/// Why the last message to node could not be sent, empty if it was
+	var/last_send_error
 
 /datum/controller/subsystem/voicechat/Initialize()
 	. = ..()
@@ -43,8 +48,7 @@ SUBSYSTEM_DEF(voicechat)
 /datum/controller/subsystem/voicechat/proc/restart()
 	send_ooc_announcement("Voicechat restarting in a few seconds, please reconnect with join")
 	disconnect_all_clients()
-	stop_node()
-	spawn(4 SECONDS) start_node()
+	start_node() //replaces the running one
 
 /datum/controller/subsystem/voicechat/proc/on_ice_failed(userCode)
 	// if(!userCode)
@@ -54,20 +58,27 @@ SUBSYSTEM_DEF(voicechat)
 	return
 
 
+/// Has TGS start node and coturn, replacing them if they are already running.
 /datum/controller/subsystem/voicechat/proc/start_node()
+	node_socket_port = null // the new one picks another
 	var/byond_port = world.port
 	var/node_port = CONFIG_GET(number/port_voicechat)
 	var/pid = UNLINT(world.process)
 	if(!byond_port || !node_port || !pid)
 		message_admins("missing variable {byond_port:[byond_port], node_port:[node_port], pid:[pid]}")
 		return FALSE
-	var/cmd = "node [NODE_SERVER_PATH] --node-port=[node_port] --byond-port=[byond_port] --byond-pid=[pid] &"
-	var/exit_code = shell(cmd)
-	if(exit_code != 0)
-		message_admins("launching node failed {exit_code: [exit_code || "null"], cmd: [cmd || "null"]}")
+
+	var/list/parameters = list("start", byond_port, node_port, num2text(pid, 8), CONFIG_GET(number/port_voicechat_turn))
+	if(world.internet_address)
+		parameters += world.internet_address // for coturn, which can't tell if it is behind NAT
+	if(!world.TgsAvailable())
+		var/msg = "Voicechat can't be started without TGS. Start it by hand from the game directory: tools/tgs_scripts/Voicechat.sh . [parameters.Join(" ")]"
+		log_world(msg)
+		message_admins(msg)
 		return FALSE
-	else
-		return TRUE
+
+	world.TgsTriggerEvent(VOICECHAT_TGS_EVENT, parameters)
+	return TRUE
 
 
 /datum/controller/subsystem/voicechat/Shutdown()
@@ -83,33 +94,19 @@ SUBSYSTEM_DEF(voicechat)
 
 
 /datum/controller/subsystem/voicechat/proc/stop_node()
-	send_json(alist(cmd= "stop_node"))
-	spawn(3 SECONDS) ensure_node_stopped()
-
-/datum/controller/subsystem/voicechat/proc/ensure_node_stopped()
-	var/pid = file2text("node.pid")
-	if(!pid)
-		return TRUE
-
-	message_admins("node failed to shutdown when asked, trying forcefully...")
-
-	var/cmd = "kill [pid]"
-	if(world.system_type == MS_WINDOWS)
-		cmd = "taskkill /F /PID [pid]"
-	var/exit_code = shell(cmd)
-
-	if(exit_code != 0)
-		message_admins("killing node failed {exit_code: [exit_code || "null"], cmd: [cmd || "null"]}")
-	else
-		message_admins("node shutdown forcefully")
-		fdel("node.pid")
+	if(world.TgsAvailable())
+		world.TgsTriggerEvent(VOICECHAT_TGS_EVENT, list("stop"))
 
 
 /datum/controller/subsystem/voicechat/fire()
 	send_locations()
 
-/datum/controller/subsystem/voicechat/proc/on_node_start()
-	return
+/datum/controller/subsystem/voicechat/proc/on_node_start(socket_port)
+	node_socket_port = socket_port
+	// node lost its sessions if it was restarted after a crash, so these can't be connected anymore
+	for(var/userCode in userCode_mob_map)
+		disconnect(userCode)
+	send_json(alist(cmd = "ping", message = "byond connected", time = world.timeofday))
 
 /datum/controller/subsystem/voicechat/proc/add_rooms(list/rooms, proximity_mode = TRUE)
 	if(!islist(rooms))
@@ -160,30 +157,27 @@ SUBSYSTEM_DEF(voicechat)
 	// message_admins("move to room worked {room: [userCode_room_map[userCode] || "null"]}")
 
 
-/datum/controller/subsystem/voicechat/proc/link_userCode_client(userCode, client)
-	if(!client|| !userCode)
-		// CRASH("{userCode: [userCode || "null"], client: [client  || "null"]}")
-		return
-	userCode_client_map[userCode] = client
-	client_userCode_map[client] = userCode
-
 // faster the better
 /datum/controller/subsystem/voicechat/proc/send_locations()
 	var/list/packet = list(cmd = "loc")
 	var/locs_sent = 0
 
 	for(var/userCode in vc_clients)
-		var/client/C = userCode_client_map[userCode]
+		var/mob/M = userCode_mob_map[userCode]
 		var/room =  userCode_room_map[userCode]
-		if(!room || !C)
+		if(!room || !M)
 			continue
 		if(room == ROOM_NONE)
-			continue
-		var/mob/M = C.mob
-		if(!M)
+			// send them alone in a room, otherwise node never tells their browser to drop its peers
+			var/room_alone = "[userCode]_noprox"
+			packet[room_alone] = list()
+			packet[room_alone][userCode] = list(1, 1)
+			locs_sent++
 			continue
 		if(room_has_proximity[room])
 			var/turf/T = get_turf(M)
+			if(!T)
+				continue
 			var/localroom = "[T.z]_[room]"
 			if(!packet[localroom])
 				packet[localroom] = list()
@@ -205,4 +199,4 @@ SUBSYSTEM_DEF(voicechat)
 	for(var/userCode in vc_clients)
 		move_userCode_to_room(userCode, ROOM_GLOBAL_LOBBY)
 
-#undef NODE_SERVER_PATH
+#undef VOICECHAT_TGS_EVENT

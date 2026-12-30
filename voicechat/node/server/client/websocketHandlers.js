@@ -1,9 +1,17 @@
 const { sessionIdToUserCode, userCodeToSocketId, socketIdToUserCode} = require('../state');
 const { sendJSON } = require('../byond/ByondCommunication');
-const { createCredential, revokeCredential} = require('../turn')
+const { createLogin } = require('../turn');
 function createConnectionHandler(byondPort, io) {
     return function handleConnection(socket) {
         console.log('A user connected:', socket.id);
+
+        const on = (event, handler) => socket.on(event, (data, reply) => {
+            try {
+                handler(data ?? {}, reply);
+            } catch (err) {
+                console.error(`Error handling ${event} from ${socket.id}:`, err);
+            }
+        });
 
         const authTimer = setTimeout(() => {
             if (!socketIdToUserCode.get(socket.id)) {
@@ -12,14 +20,12 @@ function createConnectionHandler(byondPort, io) {
                 socket.disconnect()
             }
         }, 5000);
-        socket.on('join', (data) => {
+        on('join', (data) => {
             const sessionId = data.sessionId;
             const userCode = sessionIdToUserCode.get(sessionId);
             if (userCode) {
                 // Clear the timer on successful auth
                 clearTimeout(authTimer);
-                // create turn crediential
-                createCredential(sessionId);
                 // Avoid re-associating if already set (edge case for multiple 'join' emits)
                 if (!socket.userCode) {
                     userCodeToSocketId.set(userCode, socket.id);
@@ -32,16 +38,15 @@ function createConnectionHandler(byondPort, io) {
                 }
             } else {
                 console.log('Invalid sessionId', sessionId);
-                socket.emit('update', { type: 'status', data: 'Disconnected: bad sessionId. make sure you use the verb to connect as you need a new link each time.' });
+                socket.emit('update', { type: 'status', data: 'This link is invalid or was already used. Join again from the game, as you need a new link each time.' });
                 socket.disconnect();
-                revokeCredential(sessionId);
             }
-        });    
-        socket.on('mic_access_granted', () => {
+        });
+        on('mic_access_granted', () => {
             const userCode = socketIdToUserCode.get(socket.id);
             if(userCode) sendJSON({ 'confirmed': userCode }, byondPort);
-        })    
-        socket.on('disconnect_page', () => {
+        })
+        on('disconnect_page', () => {
             const userCode = socketIdToUserCode.get(socket.id);
             if (userCode) {
                 sendJSON({disconnect: userCode}, byondPort);
@@ -52,10 +57,9 @@ function createConnectionHandler(byondPort, io) {
             socket.emit('update', { type: 'status', data: 'Disconnecting...'});
             socket.disconnect();
             console.log('User disconnected:', socket.id);
-            revokeCredential(sessionId);
         });
 
-        socket.on('offer', (data) => {
+        on('offer', (data) => {
             const { to, offer } = data;
             const targetSocketId = userCodeToSocketId.get(to);
             const socket_sending = io.sockets.sockets.get(targetSocketId)
@@ -64,7 +68,7 @@ function createConnectionHandler(byondPort, io) {
             }
         });
 
-        socket.on('answer', (data) => {
+        on('answer', (data) => {
             const { to, answer } = data;
             const targetSocketId = userCodeToSocketId.get(to);
             const socket_sending = io.sockets.sockets.get(targetSocketId)
@@ -73,7 +77,7 @@ function createConnectionHandler(byondPort, io) {
             }
         });
 
-        socket.on('ice-candidate', (data) => {
+        on('ice-candidate', (data) => {
             const { to, candidate } = data;
             const targetSocketId = userCodeToSocketId.get(to);
             const socket_sending = io.sockets.sockets.get(targetSocketId)
@@ -81,12 +85,16 @@ function createConnectionHandler(byondPort, io) {
                 socket_sending.emit('ice-candidate', { from: socket.userCode, candidate });
             }
         });
-        socket.on('ice_failed', (event) => {
+        // The browser asks for these to test the relay, the ones for connections come with 'loc'
+        on('turn_login', (data, reply) => {
+            if (socket.userCode) reply(createLogin(socket.userCode));
+        });
+        on('ice_failed', (event) => {
             const userCode = socketIdToUserCode.get(socket.id);
-            console.log(event)
+            console.log('peer connection failed', { userCode, peer: event.peer, reason: event.reason });
             if(userCode) sendJSON({ 'ice_failed': userCode}, byondPort);
         }),
-        socket.on('voice_activity', (data) => {
+        on('voice_activity', (data) => {
             const userCode = socketIdToUserCode.get(socket.id); //ack
             sendJSON({voice_activity: userCode, active: data['active']}, byondPort)
         });

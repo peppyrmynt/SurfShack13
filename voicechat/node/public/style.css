@@ -184,3 +184,28 @@ select {
     transition: width var(--transition-fast);
     background-color: grey; /* Default; overridden by JS */
 }
+
+#diagnostics {
+    color: var(--font_color);
+    background-color: var(--bg-light);
+    margin: var(--spacing-large) 0;
+    padding: var(--spacing-small);
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+}
+
+#diagnostics summary {
+    cursor: pointer;
+}
+
+#diagnostics h4 {
+    margin: 0.6em 0 0.2em 0;
+}
+
+.diag_good::before {color: #7bd88f; }
+.diag_bad::before {color: #ff8a8a; }
+
+.diag_events {
+    max-height: 150px;
+    overflow-y: auto;
+}

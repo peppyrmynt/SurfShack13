@@ -1,0 +1,13 @@
+[package]
+name = "byondsocket"
+version = "1.0.0"
+edition = "2021"
+description = "Sends voicechat messages from BYOND to the node server"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+codegen-units = 1
+lto = true

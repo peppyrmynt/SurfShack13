@@ -1,7 +1,7 @@
 const { sendJSON } = require('./ByondCommunication');
 const { sessionIdToUserCode, userCodeToSocketId, socketIdToUserCode } = require('../state');
 const { handleLocationPacket } = require('../proximity');
-function handleRequest(data, byondPort, io, shutdown_function) {
+function handleRequest(data, byondPort, io) {
     try {
         const { cmd } = data;
         if (!cmd || typeof cmd !== 'string') {
@@ -22,7 +22,6 @@ function handleRequest(data, byondPort, io, shutdown_function) {
                     console.log(`Registered sessionId: ${data['sessionId']} with userCode: ${data['userCode']}`);
                 }
             },
-            stop_node: () => shutdown_function(),
 
             deafen: (data) => {
                 if (!data['userCode']) {
@@ -70,14 +69,13 @@ function handleRequest(data, byondPort, io, shutdown_function) {
                 }
                 console.log(`userCode ${data['userCode']} disconnected from byond, cleaning up...`)
 
+                // The browser may not have joined yet, its link must stop working then
+                for (const [sessionId, userCode] of sessionIdToUserCode) {
+                    if (userCode === data['userCode']) sessionIdToUserCode.delete(sessionId);
+                }
                 const socketId = userCodeToSocketId.get(data['userCode']);
                 const socket = io.sockets.sockets.get(socketId)
-                if (!socketId || !socket) {
-                    const errorMsg = "socket not found";
-                    console.log(`error: ${errorMsg}`);
-                    sendJSON({ error: errorMsg, data: data }, byondPort);
-                    return;
-                }
+                if (!socketId || !socket) return;
                 socket.emit('update', { type: 'status', data: 'Disconnected: Byond Client changed'});
                 socket.disconnect();
                 userCodeToSocketId.delete(data['userCode']);

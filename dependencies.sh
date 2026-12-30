@@ -25,6 +25,10 @@ export DREAMLUAU_REPO="tgstation/dreamluau"
 #dreamluau git tag
 export DREAMLUAU_VERSION=0.1.2
 
+# Rust version for building dreamluau, its meowtonin dependency does not compile on newer ones.
+# Remove this once dreamluau is updated
+export DREAMLUAU_RUST_VERSION=1.85.1
+
 #hypnagogic repo
 export CUTTER_REPO=spacestation13/hypnagogic
 

@@ -17,6 +17,9 @@ on:
     - 'tools/bootstrap/**'
     - 'tools/tgs_scripts/**'
     - 'tools/tgs_test/**'
+    - 'tools/ci/test_voicechat_tgs.sh'
+    - 'surfshack13/code/modules/voicechat/**'
+    - 'voicechat/**'
   pull_request:
     branches:
     - master
@@ -32,6 +35,9 @@ on:
     - 'tools/bootstrap/**'
     - 'tools/tgs_scripts/**'
     - 'tools/tgs_test/**'
+    - 'tools/ci/test_voicechat_tgs.sh'
+    - 'surfshack13/code/modules/voicechat/**'
+    - 'voicechat/**'
   merge_group:
     branches:
     - master
@@ -68,3 +74,6 @@ jobs:
 
       - name: Test TGS Integration
         run: dotnet run -c Release --project tools/tgs_test ${{ github.repository }} /tgs_instances/tgstation ${{ env.TGS_API_PORT }} ${{ github.event.pull_request.head.sha || github.sha }} ${{ secrets.GITHUB_TOKEN }} ${{ env.PR_NUMBER }}
+
+      - name: Test Voicechat
+        run: bash tools/ci/test_voicechat_tgs.sh ${{ job.services.tgs.id }} /tgs_instances/tgstation
