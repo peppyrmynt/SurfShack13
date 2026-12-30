@@ -274,6 +274,7 @@
 		// transfer_to sets mind to null
 		var/datum/mind/preserved_mind = mind
 		preserved_mind.original_character_slot_index = client.prefs.default_slot
+		preserved_mind.original_character_slot_ckey = client.ckey
 		preserved_mind.transfer_to(spawning_mob) //won't transfer key since the mind is not active
 		preserved_mind.set_original_character(spawning_mob)
 

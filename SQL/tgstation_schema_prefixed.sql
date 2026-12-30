@@ -380,6 +380,7 @@ CREATE TABLE `SS13_player` (
   `lastadminrank` varchar(32) NOT NULL DEFAULT 'Player',
   `accountjoindate` DATE DEFAULT NULL,
   `flags` smallint(5) unsigned DEFAULT '0' NOT NULL,
+  `metacoins` int(10) unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`ckey`),
   KEY `idx_player_cid_ckey` (`computerid`,`ckey`),
   KEY `idx_player_ip_ckey` (`ip`,`ckey`)
@@ -710,6 +711,18 @@ CREATE TABLE `SS13_tutorial_completions` (
   `tutorial_key` VARCHAR(64) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE INDEX `ckey_tutorial_unique` (`ckey`, `tutorial_key`));
+
+-- One persistent Chappy Puncher snapshot and outstanding prestige rewards per account.
+DROP TABLE IF EXISTS `SS13_chappy_puncher`;
+CREATE TABLE `SS13_chappy_puncher` (
+  `ckey` VARCHAR(32) NOT NULL,
+  `profile_data` VARCHAR(4096) NOT NULL,
+  `revision` INT UNSIGNED NOT NULL DEFAULT 0,
+  `pending_prestiges` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  `pending_round_id` INT UNSIGNED DEFAULT NULL,
+  PRIMARY KEY (`ckey`),
+  KEY `chappy_pending_round` (`pending_round_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;
 /*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;
